@@ -1,8 +1,9 @@
-# The Singapore Livability Index — live
+# The Singapore Livability [Index](https://xuanx1.github.io/sgLivability/)
+
+<img width="1346" height="920" alt="Screenshot 2026-11-28 173022" src="https://github.com/user-attachments/assets/cae9d0d6-faae-4617-8e8a-6cacde1eef1b" />
 
 A transparent, point-in-time measure of how liveable Singapore is right now. It is built entirely on
 government open data from data.gov.sg and can be read city-wide or for each of the 55 URA planning areas.
-
 
 ## The model
 
