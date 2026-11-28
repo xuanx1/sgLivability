@@ -1,0 +1,50 @@
+// One run of the recorder — no server needed. Used by the scheduled GitHub Action.
+//
+//   node scripts/record.js [outDir]
+//
+// 1. rebuilds any missing days of the record, and back-fills area scores
+// 2. takes a reading of every live feed
+// 3. appends it to data/readings/YYYY-MM.jsonl, and stores the day's snapshot after 13:00 SGT
+// 4. writes live.json, history.json and areas.json into outDir (default dist/data) for the static site
+//
+// Exits non-zero if no usable reading could be taken, so a broken run never replaces a good site.
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { readSnapshots } from '../server/store.js';
+import {
+  areasView, backfillAreas, liveView, logReading, reconstruct, recordDay, takeReading,
+} from '../server/recorder.js';
+
+const outDir = path.resolve(process.argv[2] || 'dist/data');
+
+async function main() {
+  await reconstruct();
+  await backfillAreas();
+
+  const reading = await takeReading();
+  if (reading.city.overall == null) throw new Error('No usable reading: every live feed failed.');
+
+  const { added } = await recordDay(reading);
+  const logged = await logReading(reading, 20 * 60_000);
+
+  await fs.mkdir(outDir, { recursive: true });
+  const write = (name, value) => fs.writeFile(path.join(outDir, name), JSON.stringify(value));
+  await write('live.json', await liveView(reading, { stored: true, storeError: null }));
+  await write('history.json', { snapshots: await readSnapshots() });
+  await write('areas.json', areasView(reading));
+
+  const c = reading.city;
+  console.log(`Reading ${c.overall.toFixed(1)} at ${coveragePct(c)} coverage`
+    + `${logged ? ', logged' : ''}${added ? ', stored as today\'s snapshot' : ''}. Site data → ${outDir}`);
+}
+
+const coveragePct = (c) => `${Math.round(c.coverage)}%`;
+
+main().then(
+  () => process.exit(0),
+  (err) => {
+    console.error('[record] failed:', err.message);
+    process.exit(1);
+  },
+);

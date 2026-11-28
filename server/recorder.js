@@ -1,0 +1,127 @@
+// Taking a reading and writing it to the record. Shared by the API server and the scheduled
+// recorder (scripts/record.js), so both follow exactly the same rules.
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { sgtDate, sgtMinute } from '../shared/model.js';
+import { fetchAllFeeds } from './feeds.js';
+import { DATA_DIR, getResale, getStatic } from './static-data.js';
+import { computeAreas, computeCity } from './compute.js';
+import {
+  addSnapshot, areaScores, getSnapshot, patchSnapshot, readSnapshots, toSnapshot,
+} from './store.js';
+
+/** The day's snapshot is the first reading at or after 13:00 Singapore time. */
+export const SNAPSHOT_MINUTE = 13 * 60;
+const RECONSTRUCT_DAYS = Number(process.env.RECONSTRUCT_DAYS ?? 14);
+
+export const sgtISO = (d = new Date()) => `${new Date(d.getTime() + 8 * 3600e3).toISOString().slice(0, 19)}+08:00`;
+export const daysBefore = (date, n) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+};
+const r2 = (v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** One reading of every feed, scored for the city (areas computed on demand). */
+export async function takeReading(now = new Date()) {
+  const [feeds, stat, resale] = await Promise.all([fetchAllFeeds(), getStatic(), getResale()]);
+  const city = computeCity(feeds, stat, resale, now);
+  let areas = null;
+  return { now, stat, city, areas: () => (areas ??= computeAreas(feeds, stat, resale, now)) };
+}
+
+/** Store today's snapshot if it is past 13:00 SGT and the day is not yet held. */
+export async function recordDay(reading) {
+  const today = sgtDate(reading.now);
+  if (await getSnapshot(today)) return { stored: true, added: false };
+  if (sgtMinute(reading.now) < SNAPSHOT_MINUTE || reading.city.overall == null) return { stored: false, added: false };
+  const added = await addSnapshot(toSnapshot(today, reading.city, 'live', sgtISO(reading.now), reading.areas()));
+  return { stored: true, added };
+}
+
+/**
+ * Append the reading to the intraday log (data/readings/YYYY-MM.jsonl): every recorded reading,
+ * not just one a day. Skipped if the last entry is more recent than `minGapMs`.
+ */
+export async function logReading(reading, minGapMs = 25 * 60_000) {
+  const { city, now } = reading;
+  if (city.overall == null) return false;
+  const file = path.join(DATA_DIR, 'readings', `${sgtDate(now).slice(0, 7)}.jsonl`);
+  try {
+    const lines = (await fs.readFile(file, 'utf8')).trim().split('\n');
+    const last = JSON.parse(lines[lines.length - 1]);
+    if (now - new Date(last.at) < minGapMs) return false;
+  } catch { /* first entry of the month */ }
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const entry = {
+    at: sgtISO(now),
+    overall: r2(city.overall),
+    coverage: city.coverage,
+    pillars: Object.fromEntries(city.pillars.map((p) => [p.id, r2(p.score)])),
+    readings: Object.fromEntries(Object.entries(city.readings).map(([k, v]) => [k, r2(v)])),
+  };
+  await fs.appendFile(file, `${JSON.stringify(entry)}\n`);
+  return true;
+}
+
+/** The /api/live payload. */
+export async function liveView(reading, extra = {}) {
+  const today = sgtDate(reading.now);
+  const yesterday = await getSnapshot(daysBefore(today, 1));
+  const { city } = reading;
+  return {
+    ...city,
+    computedAt: sgtISO(reading.now),
+    delta: yesterday?.overall != null && city.overall != null ? city.overall - yesterday.overall : null,
+    snapshotDate: today,
+    ...extra,
+  };
+}
+
+/** The /api/areas payload. */
+export function areasView(reading) {
+  return { viewBox: reading.stat.viewBox, computedAt: sgtISO(reading.now), areas: reading.areas() };
+}
+
+/** Rebuild missing past days from the historical feeds, read at 13:00 Singapore time. */
+export async function reconstruct() {
+  if (RECONSTRUCT_DAYS <= 0) return;
+  const [stat, resale] = await Promise.all([getStatic(), getResale()]);
+  const today = sgtDate();
+  const have = new Set((await readSnapshots()).map((s) => s.date));
+  for (let n = RECONSTRUCT_DAYS; n >= 1; n -= 1) {
+    const date = daysBefore(today, n);
+    if (have.has(date)) continue;
+    try {
+      const at = `${date}T13:00:00`;
+      const when = new Date(`${at}+08:00`);
+      const feeds = await fetchAllFeeds(at);
+      const idx = computeCity(feeds, stat, resale, when);
+      if (idx.overall != null) {
+        await addSnapshot(toSnapshot(date, idx, 'reconstructed', `${at}+08:00`, computeAreas(feeds, stat, resale, when)));
+        console.log(`[record] rebuilt ${date}: ${idx.overall.toFixed(1)} (${idx.coverage}% coverage)`);
+      }
+    } catch (err) {
+      console.warn(`[record] could not rebuild ${date}: ${err.message}`);
+    }
+    await pause(2000); // keep well under the keyless rate limit
+  }
+}
+
+/** Snapshots written before area scores were kept: re-read the feeds at the snapshot's own moment. */
+export async function backfillAreas() {
+  const [stat, resale] = await Promise.all([getStatic(), getResale()]);
+  const missing = (await readSnapshots()).filter((s) => !s.areas && s.readAt);
+  for (const snap of missing) {
+    try {
+      const feeds = await fetchAllFeeds(snap.readAt.slice(0, 19));
+      await patchSnapshot(snap.date, { areas: areaScores(computeAreas(feeds, stat, resale, new Date(snap.readAt))) });
+      console.log(`[record] area scores added for ${snap.date}`);
+    } catch (err) {
+      console.warn(`[record] could not add area scores for ${snap.date}: ${err.message}`);
+    }
+    await pause(2000);
+  }
+}

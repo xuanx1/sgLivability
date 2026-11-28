@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The Singapore Livability Index</title>
+    <meta name="description" content="A transparent, live measure of how liveable Singapore is right now, built on GovTech open data across air, mobility, housing and food — read city-wide or planning area by planning area." />
+    <meta name="theme-color" content="#f6f2ea" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+    <script>
+      // Opened through a plain file server (e.g. VS Code Live Server)? The app needs Vite + the API.
+      setTimeout(function () {
+        var root = document.getElementById('root');
+        if (root && !root.hasChildNodes()) {
+          root.innerHTML =
+            '<div style="font:14px/1.6 Inter,system-ui,sans-serif;color:#2a2522;background:#f6f2ea;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px">' +
+            '<div style="max-width:440px"><p style="letter-spacing:.16em;text-transform:uppercase;font-size:11px;color:#8a8279">Not running through the app server</p>' +
+            '<p>This page has to be served by the project, not opened as a static file. In a terminal in this folder run:</p>' +
+            '<pre style="background:#ebe5da;padding:10px 12px">npm install\nnpm run dev</pre>' +
+            '<p>then open <a href="http://localhost:5173" style="color:#b0472f">http://localhost:5173</a>.</p></div></div>';
+        }
+      }, 4000);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --paper: 40 33% 96%;
+    --paper-deep: 38 28% 92%;
+    --ink: 30 12% 10%;
+    --ink-soft: 30 8% 32%;
+    --ink-faint: 34 7% 52%;
+    --rule: 34 14% 84%;
+    --accent: 12 62% 44%;
+    --card: 40 33% 97%;
+    --air: 199 24% 45%;
+    --mobility: 96 16% 40%;
+    --housing: 27 32% 46%;
+    --cuisine: 350 22% 44%;
+    --font-display: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+    --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "Inter", ui-sans-serif, system-ui, sans-serif;
+    color-scheme: light;
+  }
+  * { border-color: hsl(var(--rule)); }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background-color: hsl(var(--paper));
+    color: hsl(var(--ink));
+    font-family: var(--font-body);
+    font-feature-settings: "ss01", "cv05";
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: hsl(var(--accent) / .18); }
+}
+
+@layer components {
+  .eyebrow {
+    font-family: var(--font-mono);
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: hsl(var(--ink-faint));
+    font-size: .6875rem;
+  }
+  .display {
+    font-family: var(--font-display);
+    letter-spacing: -.028em;
+    font-weight: 500;
+    line-height: .98;
+  }
+  .numeral {
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -.04em;
+    font-weight: 500;
+  }
+}

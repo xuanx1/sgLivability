@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.env.local
+.env.*.local
+
+# Downloaded datasets are rebuilt automatically; the record itself is committed.
+data/cache
+data/*.tmp

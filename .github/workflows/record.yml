@@ -1,0 +1,80 @@
+# Keeps the index running without a server or database.
+#
+# Every ~30 minutes GitHub runs this job: it reads the government feeds, records the reading
+# (data/readings/YYYY-MM.jsonl, plus the day's 13:00 snapshot in data/snapshots.json), commits
+# that to the repository, and publishes the site to GitHub Pages.
+#
+# No secrets are needed: the feeds are keyless public data, and the only credential is the
+# short-lived GITHUB_TOKEN GitHub creates for each run, limited by `permissions` below.
+
+name: Record the index
+
+on:
+  schedule:
+    - cron: '7,37 * * * *' # every 30 min, off the top of the hour when GitHub is busiest
+  workflow_dispatch: # "Run workflow" button
+  push:
+    branches: [main]
+    paths-ignore: ['data/**']
+
+permissions:
+  contents: write # commit the record back to this repository
+  pages: write # publish the site
+  id-token: write # required by the Pages deployment
+
+concurrency:
+  group: record
+  cancel-in-progress: false # runs queue up; two never write the record at once
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      # Structural datasets (boundaries, bus stops, hawker centres, resale) are re-downloaded
+      # only when their own TTL expires; between runs they live in the Actions cache.
+      - uses: actions/cache@v4
+        with:
+          path: data/cache
+          key: data-cache-${{ github.run_id }}
+          restore-keys: data-cache-
+
+      - name: Build the static site
+        run: npm run build:static
+
+      - name: Take a reading and record it
+        run: node scripts/record.js dist/data
+
+      - name: Commit the record
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/snapshots.json data/readings
+          if git diff --cached --quiet; then
+            echo "Nothing new to record."
+          else
+            git commit -m "record: $(TZ=Asia/Singapore date '+%Y-%m-%d %H:%M') SGT"
+            git pull --rebase --autostash
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

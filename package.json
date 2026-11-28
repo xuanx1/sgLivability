@@ -1,0 +1,33 @@
+{
+  "name": "sg-livability-index",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A transparent, live measure of how liveable Singapore is right now, built on government open data.",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c gray,red \"node --watch server/index.js\" \"vite\"",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "server": "node server/index.js",
+    "build:static": "vite build --mode static",
+    "record": "node scripts/record.js dist/data"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "^1.1.4",
+    "@radix-ui/react-tooltip": "^1.1.6",
+    "compression": "^1.7.5",
+    "express": "^4.21.2",
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.15.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "vite": "^5.4.11"
+  }
+}
