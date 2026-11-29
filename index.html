@@ -15,17 +15,25 @@
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
     <script>
-      // Opened through a plain file server (e.g. VS Code Live Server)? The app needs Vite + the API.
+      // The app never mounted. Locally: opened through a plain file server (e.g. VS Code Live Server)
+      // instead of Vite + the API. Hosted: the raw source was published instead of the build.
       setTimeout(function () {
         var root = document.getElementById('root');
-        if (root && !root.hasChildNodes()) {
+        if (!root || root.hasChildNodes()) return;
+        var local = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+        if (!local) {
           root.innerHTML =
             '<div style="font:14px/1.6 Inter,system-ui,sans-serif;color:#2a2522;background:#f6f2ea;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px">' +
-            '<div style="max-width:440px"><p style="letter-spacing:.16em;text-transform:uppercase;font-size:11px;color:#8a8279">Not running through the app server</p>' +
-            '<p>This page has to be served by the project, not opened as a static file. In a terminal in this folder run:</p>' +
-            '<pre style="background:#ebe5da;padding:10px 12px">npm install\nnpm run dev</pre>' +
-            '<p>then open <a href="http://localhost:5173" style="color:#b0472f">http://localhost:5173</a>.</p></div></div>';
+            '<div style="max-width:440px"><p style="letter-spacing:.16em;text-transform:uppercase;font-size:11px;color:#8a8279">The index could not load</p>' +
+            '<p>This copy of the site was published without being built. Please check back shortly.</p></div></div>';
+          return;
         }
+        root.innerHTML =
+          '<div style="font:14px/1.6 Inter,system-ui,sans-serif;color:#2a2522;background:#f6f2ea;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px">' +
+          '<div style="max-width:440px"><p style="letter-spacing:.16em;text-transform:uppercase;font-size:11px;color:#8a8279">Not running through the app server</p>' +
+          '<p>This page has to be served by the project, not opened as a static file. In a terminal in this folder run:</p>' +
+          '<pre style="background:#ebe5da;padding:10px 12px">npm install\nnpm run dev</pre>' +
+          '<p>then open <a href="http://localhost:5173" style="color:#b0472f">http://localhost:5173</a>.</p></div></div>';
       }, 4000);
     </script>
   </body>

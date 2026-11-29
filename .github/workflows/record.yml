@@ -18,9 +18,7 @@ on:
     paths-ignore: ['data/**']
 
 permissions:
-  contents: write # commit the record back to this repository
-  pages: write # publish the site
-  id-token: write # required by the Pages deployment
+  contents: read
 
 concurrency:
   group: record
@@ -30,9 +28,8 @@ jobs:
   record:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: write # commit the record back to this repository
     steps:
       - uses: actions/checkout@v4
 
@@ -76,5 +73,18 @@ jobs:
         with:
           path: dist
 
+  # A separate job, so it starts only once the artifact above is fully uploaded and registered.
+  # Deploying in the same job can query for the artifact too early and find none.
+  deploy:
+    needs: record
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write # publish the site
+      id-token: write # required by the Pages deployment
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
