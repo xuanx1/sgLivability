@@ -1556,5 +1556,87 @@
    "PAYA LEBAR": 49.15,
    "YISHUN": 72.36
   }
+ },
+ {
+  "date": "2026-12-03",
+  "overall": 80.96904015942104,
+  "coverage": 94.6,
+  "source": "reconstructed",
+  "readAt": "2026-12-03T13:00:00+08:00",
+  "pillars": [
+   {
+    "id": "air",
+    "score": 82.451
+   },
+   {
+    "id": "mobility",
+    "score": 88.284
+   },
+   {
+    "id": "housing",
+    "score": 68.469
+   },
+   {
+    "id": "cuisine",
+    "score": 82.88
+   }
+  ],
+  "areas": {
+   "BEDOK": 87.61,
+   "BOON LAY": 49.35,
+   "BUKIT BATOK": 63.16,
+   "BUKIT MERAH": 87.19,
+   "BUKIT PANJANG": 76.82,
+   "BUKIT TIMAH": 72.57,
+   "CENTRAL WATER CATCHMENT": 52.33,
+   "CHANGI": 66.07,
+   "CHOA CHU KANG": 62.34,
+   "CLEMENTI": 75.32,
+   "HOUGANG": 72.53,
+   "JURONG EAST": 76.04,
+   "JURONG WEST": 79.44,
+   "PASIR RIS": 64.63,
+   "PIONEER": 53.46,
+   "PUNGGOL": 75.89,
+   "QUEENSTOWN": 82.08,
+   "SELETAR": 51.91,
+   "SEMBAWANG": 70.97,
+   "SENGKANG": 79.62,
+   "SERANGOON": 75.58,
+   "KALLANG": 80.62,
+   "LIM CHU KANG": 50.43,
+   "NORTH-EASTERN ISLANDS": 47.67,
+   "NOVENA": 73.64,
+   "SIMPANG": 45.67,
+   "SOUTHERN ISLANDS": 52.47,
+   "SUNGEI KADUT": 60.93,
+   "TOA PAYOH": 73.99,
+   "TUAS": 62.47,
+   "WESTERN ISLANDS": 48.21,
+   "WESTERN WATER CATCHMENT": 53.83,
+   "WOODLANDS": 81.76,
+   "RIVER VALLEY": 56.89,
+   "ROCHOR": 75.84,
+   "SINGAPORE RIVER": 67.47,
+   "STRAITS VIEW": 57.84,
+   "CHANGI BAY": 47.92,
+   "MARINE PARADE": 74.16,
+   "DOWNTOWN CORE": 79.08,
+   "MARINA EAST": 49.1,
+   "MARINA SOUTH": 55.78,
+   "MUSEUM": 64.11,
+   "NEWTON": 66.09,
+   "ORCHARD": 62.82,
+   "OUTRAM": 76.52,
+   "TAMPINES": 81.26,
+   "TANGLIN": 67.99,
+   "TENGAH": 53.12,
+   "MANDAI": 49.84,
+   "BISHAN": 75.86,
+   "ANG MO KIO": 76.28,
+   "GEYLANG": 75.34,
+   "PAYA LEBAR": 50.9,
+   "YISHUN": 76.67
+  }
  }
 ]
