@@ -1,4 +1,5 @@
 import { NAMESAKE_ELSEWHERE } from '../../shared/model.js';
+import { PEDRA_BRANCA } from '../../shared/outlying.js';
 import { titleCase } from '../lib/format.js';
 
 const STEPS = [
@@ -50,6 +51,37 @@ function Choropleth({ viewBox, areas, selected, hovered, onHover, onSelect }) {
   );
 }
 
+// Pedra Branca at its own scale (it would be a dot on the main map): metres east and south of its
+// outline's corner, with a 50 m bar.
+function PedraBrancaInset() {
+  const { outline, lighthouse, name, note } = PEDRA_BRANCA;
+  const lons = outline.map((p) => p[0]);
+  const lats = outline.map((p) => p[1]);
+  const [w, n] = [Math.min(...lons), Math.max(...lats)];
+  const kx = 111320 * Math.cos((1.33 * Math.PI) / 180);
+  const ky = 110574;
+  const xy = ([lon, lat]) => [(lon - w) * kx, (n - lat) * ky];
+  const pts = outline.map(xy);
+  const width = Math.max(...pts.map((p) => p[0]));
+  const height = Math.max(...pts.map((p) => p[1]));
+  const pad = 14;
+  const d = `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join('L')}Z`;
+  const [lx, ly] = xy(lighthouse);
+  return (
+    <figure className="pointer-events-auto absolute bottom-0 right-0 border border-rule bg-card px-2 pb-1.5 pt-1" title={`${name} — ${note}`}>
+      <svg viewBox={`${-pad} ${-pad} ${width + 2 * pad} ${height + 2 * pad + 10}`} className="block h-auto w-[84px]" role="img" aria-label={`${name}, ${note}`}>
+        <path d={d} fill="hsl(var(--paper-deep))" stroke="hsl(var(--ink-faint))" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+        <circle cx={lx} cy={ly} r={2.6} fill="hsl(var(--ink))" />
+        <line x1={0} x2={50} y1={height + pad + 4} y2={height + pad + 4} stroke="hsl(var(--ink-faint))" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+      </svg>
+      <figcaption className="mt-0.5 text-[8.5px] uppercase leading-tight tracking-[0.12em] text-ink-faint">
+        {name}
+        <span className="block normal-case tracking-normal">50 m · not scored</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 function Legend() {
   return (
     <div className="mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-rule pt-2.5">
@@ -96,6 +128,7 @@ export default function AreaMap({ areaData, loading, error, selected, hovered, o
         {!loading && !error && areaData && (
           <Choropleth viewBox={areaData.viewBox} areas={areas} selected={selected} hovered={hovered} onHover={onHover} onSelect={onSelect} />
         )}
+        {!loading && !error && areaData && <PedraBrancaInset />}
       </div>
       <Legend />
     </section>
