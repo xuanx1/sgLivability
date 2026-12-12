@@ -2,6 +2,7 @@
 // v2 (api-open.data.gov.sg) is preferred for its fuller station network; v1 is the fallback.
 // Keyless access is rate-limited, so every response is cached in memory.
 // Runs on the server and, on the static site, in the browser (the feeds allow any origin).
+import { fetchTraffic } from './traffic.js';
 
 // In the browser a slow feed should drop out (the model shares its weight among the rest) rather
 // than hold up the whole reading, so requests are shorter there and not retried.
@@ -197,6 +198,7 @@ export const fetchCarparks = (at) => firstOf([
     if (!item?.carpark_data?.length) return null;
     let avail = 0;
     let total = 0;
+    const byCarpark = {}; // car park number → [lots available, total lots]
     for (const cp of item.carpark_data) {
       for (const info of cp.carpark_info || []) {
         const a = Number(info.lots_available);
@@ -204,11 +206,14 @@ export const fetchCarparks = (at) => firstOf([
         if (Number.isFinite(a) && Number.isFinite(t) && t > 0 && a >= 0 && a <= t) {
           avail += a;
           total += t;
+          const c = (byCarpark[cp.carpark_number] ||= [0, 0]);
+          c[0] += a;
+          c[1] += t;
         }
       }
     }
     if (!total) return null;
-    return { timestamp: item.timestamp, available: avail, total, share: (avail / total) * 100, carparks: item.carpark_data.length };
+    return { timestamp: item.timestamp, available: avail, total, share: (avail / total) * 100, carparks: item.carpark_data.length, byCarpark };
   }],
 ]);
 
@@ -254,6 +259,8 @@ export async function fetchAllFeeds(at) {
     const [psi, pm25, temp] = await Promise.all([SAFE(() => fetchPSI(at)), SAFE(() => fetchPM25(at)), SAFE(() => fetchTemperature(at))]);
     const [rain, forecast, wbgt] = await Promise.all([SAFE(() => fetchRainfall(at)), SAFE(() => fetchForecast(at)), SAFE(() => fetchWBGT(at))]);
     const [taxis, carparks] = await Promise.all([SAFE(() => fetchTaxis(at)), SAFE(() => fetchCarparks(at))]);
-    return { psi, pm25, temp, wbgt, rain, forecast, taxis, carparks, fetchedAt: new Date().toISOString() };
+    // Google keeps no past traffic: a past moment has no traffic reading.
+    const traffic = at ? null : await SAFE(() => fetchTraffic());
+    return { psi, pm25, temp, wbgt, rain, forecast, taxis, carparks, traffic, fetchedAt: new Date().toISOString() };
   });
 }

@@ -128,8 +128,8 @@ export default function AreaRecord({ snapshots }) {
       )}
       <p className="mt-3 max-w-[80ch] text-[11.5px] leading-[1.7] text-ink-soft">
         Each area is scored at the same moment as that day&apos;s city reading, on the same curves, so days compare like for like.
-        Islands, catchments and industrial estates sit low because they have few residents&apos; amenities to count, not because the
-        air is worse.
+        An area is scored when at least half of the index can be measured there; areas with few or no homes, such as industrial
+        estates, catchments and islands, are shown without a score.
       </p>
     </div>
   );

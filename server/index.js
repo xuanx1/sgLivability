@@ -10,7 +10,7 @@ import compression from 'compression';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { getResale, getStatic } from './static-data.js';
+import { getStatic } from './static-data.js';
 import { readSnapshots } from './store.js';
 import {
   areasView, backfillAreas, liveView, logReading, reconstruct, recordDay, takeReading,
@@ -94,7 +94,6 @@ app.listen(PORT, () => {
   console.log(`Livability API on http://localhost:${PORT}`);
   // Warm the structural cache, then back-fill the record in the background.
   getStatic()
-    .then(() => getResale())
     .then(() => live())
     .then(() => reconstruct())
     .then(() => backfillAreas())

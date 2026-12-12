@@ -1,22 +1,52 @@
 import {
-  ALL_METRICS, BANDS, CONGESTION_PROFILE, MODEL_VERSION, PILLARS, SERVICE_CLOCKS, interpolate, isTimeSensitive, sgtMinute, sgtWeekday,
+  ALL_METRICS, BANDS, MODEL_VERSION, MIN_COVERAGE, PILLARS, isTimeSensitive,
 } from '../../shared/model.js';
-import { TINT_BG } from '../lib/format.js';
+import { TINT_BG, clockLabel } from '../lib/format.js';
 import { Sheet, SheetDescription, SheetTitle } from './ui.jsx';
 
-function HourBars({ curve, hour, scale = 1 }) {
+const UP = '#1f9d55';
+const DOWN = '#d0342c';
+
+/** Service status of every source at this reading, in the manner of a transit status board. */
+function SourceStatus({ index }) {
+  const readings = index?.readings ?? {};
+  const rows = PILLARS.flatMap((p) => p.metrics.map((m) => ({ ...m, pillar: p.name, up: readings[m.id] != null })));
+  const down = rows.filter((r) => !r.up).length;
   return (
-    <>
-      <div className="mt-3 flex h-9 items-end gap-[2px]" aria-hidden="true">
-        {Array.from({ length: 24 }, (_, h) => {
-          const v = (interpolate(curve, h * 60 + 30) ?? 0) / scale;
-          return <span key={h} className={h === hour ? 'flex-1 bg-brand' : 'flex-1 bg-ink/20'} style={{ height: `${Math.max(4, v * 100)}%` }} />;
-        })}
+    <div className="mt-7">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-ink">Sources at this reading · {clockLabel(index?.computedAt)}</p>
+        <p className="flex items-center gap-3 text-[10px] text-ink-faint">
+          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: UP }} />Reporting</span>
+          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: DOWN }} />Not reporting</span>
+        </p>
       </div>
-      <div className="mt-1 flex justify-between font-mono text-[9px] tracking-[0.08em] text-ink-faint">
-        <span>00</span><span>06</span><span>12</span><span>18</span><span>23</span>
-      </div>
-    </>
+      <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center gap-3 border-b border-rule/60 py-2">
+            <span
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[8.5px] font-semibold uppercase text-white"
+              style={{ backgroundColor: r.up ? UP : DOWN }}
+              aria-label={r.up ? 'Reporting' : 'Not reporting'}
+            >
+              {r.up ? '✓' : '✕'}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12px] leading-snug text-ink">{r.name}</span>
+              <span className="block truncate text-[9px] uppercase tracking-[0.11em] text-ink-faint">{r.agency}</span>
+            </span>
+            <span className={`shrink-0 text-[10px] uppercase tracking-[0.1em] ${r.up ? 'text-ink-soft' : ''}`} style={r.up ? undefined : { color: DOWN }}>
+              {r.up ? 'Good service' : 'No data'}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 max-w-[80ch] text-[11.5px] leading-[1.7] text-ink-soft">
+        {down === 0
+          ? 'Every source reported at this reading.'
+          : `${down} of ${rows.length} sources did not report at this reading. Their weight is shared by the sources that did, and coverage falls by their share; nothing is filled in for them.`}
+      </p>
+    </div>
   );
 }
 
@@ -60,9 +90,7 @@ function WorkedThrough({ index }) {
 export default function MethodologyDialog({ index, onClose }) {
   const total = ALL_METRICS.length;
   const timed = ALL_METRICS.filter((m) => isTimeSensitive(m.id)).length;
-  const hour = Math.floor(sgtMinute() / 60);
-  const wd = sgtWeekday();
-  const weekend = wd === 0 || wd === 6;
+  const open = index?.readings?.open ?? null;
   const livePts = PILLARS.reduce((s, p) => s + p.weight * (p.metrics.filter((m) => m.live).reduce((a, m) => a + m.weight, 0) / 100), 0);
 
   return (
@@ -74,14 +102,14 @@ export default function MethodologyDialog({ index, onClose }) {
         </div>
         <SheetTitle className="display mt-3 text-[1.7rem] leading-[1.08] md:text-[2.1rem]">How the number is made</SheetTitle>
         <SheetDescription className="mt-4 max-w-[66ch] text-[13.5px] leading-[1.75] text-ink-soft">
-          The index is a weighted mean of four pillars. Each pillar is a weighted mean of its metrics. Each metric is a raw government
-          reading placed on a published curve. There is nothing else in the model. {Math.round(livePts)} of 100 points are backed by live
+          The index is a weighted mean of four pillars. Each pillar is a weighted mean of its metrics. Each metric is a raw
+          reading placed on a published curve. {Math.round(livePts)} of 100 points are backed by live
           feeds today.
         </SheetDescription>
 
         <div className="mt-7 grid gap-6 border-y border-rule py-6 sm:grid-cols-3">
           {[
-            ['Reading to score', 'Each raw value is placed on a comfort curve and interpolated between published anchors. Curves follow health guidance and planning norms, not past outcomes.'],
+            ['Reading to score', 'Each raw value is placed on a comfort curve and interpolated between published anchors. Curves follow health guidance and affordability norms; network measures are set against the spread across residential areas.'],
             ['Score to pillar', 'Metric scores are averaged by weight. A metric that is not reporting drops out and its weight is spread across the ones that are.'],
             ['Pillar to index', 'Pillars are averaged by their published weights. Coverage states how much of the total weight was live at calculation.'],
           ].map(([t, d]) => (
@@ -94,42 +122,28 @@ export default function MethodologyDialog({ index, onClose }) {
 
         <p className="mt-6 max-w-[82ch] text-[12.5px] leading-[1.75] text-ink-soft">
           <span className="text-ink">The clock.</span> This is a point-in-time reading, not a daily average. {timed} of the {total} metrics
-          are read at the moment of calculation, so a late-night reading differs from a morning one on taxi supply, car park lots,
-          heat stress, rain, air quality and the forecast alone. Three things are counted on paper and then cut back to what is actually
-          running at that minute: the bus stops, the rail stations and the hawker centres, because a stop with no bus, a station with no
-          train and a shuttered stall are not amenities. The other {total - timed} are structural: resale price momentum, licensed outlets
-          and walk times. They describe the fabric of the city and are not adjusted for the hour, which is why the walk to the nearest
-          hawker centre reads the same at two in the morning as at noon, and why quiet is not yet scored as a good.
+          are read at the moment of calculation: air quality, heat stress, rain and the forecast; taxis and car park lots; and the
+          share of food places open at that quarter-hour. The other {total - timed} are structural: walks from home to bus stops,
+          stations and hawker centres, hawker centres per person present (which follows the working day: workers are counted where
+          they work from 9 am to 6 pm on weekdays), housing costs against income, consumer prices and licensed food outlets. Each structural figure is the
+          latest one published by the day of the reading, so a past day is scored on what was known then, not on later releases.
         </p>
 
-        <div className="mt-6 grid gap-6 border-y border-rule py-6 sm:grid-cols-2">
-          {Object.entries(SERVICE_CLOCKS).map(([id, clock]) => {
-            const share = index?.readings?.[`${id}_share`];
-            return (
-              <div key={id}>
-                <div className="flex items-baseline justify-between gap-3">
-                  <p className="text-[12px] uppercase tracking-[0.15em] text-ink">{clock.label} service window</p>
-                  <p className="numeral text-[14px] text-ink">{share == null ? '—' : `${Math.round(share * 100)}% running`}</p>
-                </div>
-                <HourBars curve={clock.curve} hour={hour} />
-                <p className="mt-2 text-[11.5px] leading-[1.7] text-ink-soft">{clock.note}</p>
-              </div>
-            );
-          })}
+        <div className="mt-6 border-y border-rule py-6">
           <div>
             <div className="flex items-baseline justify-between gap-3">
-              <p className="text-[12px] uppercase tracking-[0.15em] text-ink">Congestion profile · {weekend ? 'weekend' : 'weekday'}</p>
-              <p className="numeral text-[14px] text-ink">
-                {index?.readings?.congestion == null ? '—' : `${Math.round(index.readings.congestion)}% lost`}
-              </p>
+              <p className="text-[12px] uppercase tracking-[0.15em] text-ink">Food places open now</p>
+              <p className="numeral text-[14px] text-ink">{open == null ? 'not reporting' : `${Math.round(open)}% open`}</p>
             </div>
-            <HourBars curve={weekend ? CONGESTION_PROFILE.weekend : CONGESTION_PROFILE.weekday} hour={hour} scale={50} />
-            <p className="mt-2 text-[11.5px] leading-[1.7] text-ink-soft">
-              The share of a free-flow journey lost to traffic, hour by hour. Weekdays peak around 08:00 and 18:00; weekends carry a flatter,
-              later curve. Modelled from the published profile, not measured live.
+            <p className="mt-3 text-[11.5px] leading-[1.7] text-ink-soft">
+              Restaurants, cafes, fast food outlets and food courts with published opening hours on OpenStreetMap, read for the current
+              quarter-hour of the week. Public holiday rules are set aside, so a holiday reads as an ordinary day. Hawker centres are
+              counted separately, by walk time and per resident.
             </p>
           </div>
         </div>
+
+        <SourceStatus index={index} />
 
         <WorkedThrough index={index} />
 
@@ -211,15 +225,21 @@ export default function MethodologyDialog({ index, onClose }) {
             <p className="text-[11px] uppercase tracking-[0.16em] text-ink">Sources</p>
             <ul className="mt-3 space-y-2 text-[11.5px] leading-[1.7] text-ink-soft">
               <li>NEA &amp; Meteorological Service Singapore — air, rain, heat stress (WBGT), temperature, forecast.</li>
+              <li>Land Transport Authority — real-time taxi availability; bus stop and rail station registers. HDB — real-time availability of HDB car parks.</li>
+              <li>Department of Statistics — General Household Survey 2025 residents by planning area, the denominator for every per-resident measure; median household market income; consumer price index; licensed food establishments.</li>
+              <li>HDB — resale flat prices and floor areas, and median rents by town and flat type.</li>
+              <li>URA — rentals of non-landed residential buildings by project (median rent per square foot, quarterly), and the private residential price index. Private sale prices are not published without a key, so a home's cost is measured by its rent.</li>
+              <li>OpenStreetMap contributors (ODbL) — named residential buildings, to place URA's rental projects in planning areas; covered walkways, linkways, arcades, underpasses and indoor corridors, for the sheltered walk to transport.</li>
+              <li>Google Maps — the live traffic layer, read from the colours drawn on the roads (map tiles, no key). This reads Google's tiles automatically, which Google's terms do not permit, and Google may stop it at any time; the metric then drops out.</li>
+              <li>Department of Statistics — General Household Survey 2025 residents by dwelling type, to weight housing by where people live.</li>
               <li>NEA — register of government markets and hawker centres, for cuisine access and walk times.</li>
-              <li>Land Transport Authority — real-time taxi and car park availability.</li>
-              <li>Road congestion — a published peak-hour profile of the day. No keyless live congestion feed exists for the island, so this term is modelled, not measured.</li>
-              <li>Land Transport Authority — bus stop and rail station registers, cut back by the service clock, for network access.</li>
-              <li>URA — Master Plan 2019 planning area boundaries, for the map.</li>
-              <li>HDB — monthly resale transactions, for price momentum.</li>
-              <li>Singapore Food Agency — licensed food establishments, not yet reporting.</li>
+              <li>OpenStreetMap contributors — published opening hours of food places (ODbL).</li>
+              <li>No API keys are used anywhere: every source is open to anyone.</li>
+              <li>URA — Master Plan 2019 planning area and subzone boundaries, and the Master Plan 2025 land-use layer; HDB — building footprints. Together with the General Household Survey 2025 they place residents on their homes, from which walks are measured. An area is scored when at least {MIN_COVERAGE}% of the index can be measured there.</li>
+              <li>Department of Statistics — General Household Survey 2025 employed residents by planning area of residence and of workplace, for the people present in working hours.</li>
+              <li>Department of Statistics — hotel occupancy rate, monthly; Hotels Licensing Board — register of licensed hotels with their rooms, for hotel guests among the people present. HDB — car park information, to place each car park of the live feed in its planning area.</li>
             </ul>
-            <p className="mt-3 text-[10.5px] leading-[1.7] text-ink-faint">An independent editorial exercise, not an official government measure. All data via data.gov.sg.</p>
+            <p className="mt-3 text-[10.5px] leading-[1.7] text-ink-faint">An independent editorial exercise, not an official government measure. Government data via data.gov.sg.</p>
           </div>
         </div>
       </div>

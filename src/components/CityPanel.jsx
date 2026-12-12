@@ -22,7 +22,7 @@ export default function CityPanel({ index, onOpenPillar }) {
           <span className="text-[10px] uppercase tracking-[0.18em] text-brand">{bandLabel(score)}</span>
           {index?.delta != null && (
             <span className="text-[10.5px] tracking-[0.04em] text-ink-faint">
-              {index.delta > 0 ? '↑' : index.delta < 0 ? '↓' : '→'} {Math.abs(index.delta).toFixed(1)} vs yesterday
+              {index.delta > 0 ? '↑' : index.delta < 0 ? '↓' : '→'} {Math.abs(index.delta).toFixed(1)} vs yesterday{index.deltaAt ? ` ${clockLabel(index.deltaAt)}` : ''}
             </span>
           )}
         </div>
@@ -31,8 +31,8 @@ export default function CityPanel({ index, onOpenPillar }) {
           {Math.round(index?.coverage ?? 0)}% of the index is reporting. A series that is unavailable is redistributed, never guessed.
         </p>
         <p className="mt-2 text-[11px] leading-[1.6] text-ink-faint [@media(max-height:780px)]:hidden">
-          Read at {periodLabel(index?.computedAt).toLowerCase()}. The hour runs through the live feeds and the bus, rail and hawker
-          service clocks; walk times and prices are held constant.
+          Read at {periodLabel(index?.computedAt).toLowerCase()}. The hour runs through the live feeds: air, heat, rain, road traffic, taxis,
+          car parks and food places open now. Networks, housing costs, walks and shelter are structural.
         </p>
       </div>
       <div className="shrink-0 pt-4">

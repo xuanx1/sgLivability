@@ -1,10 +1,13 @@
 // The Singapore Livability Index — scoring model (shared by server and client).
 // Four pillars, each a weighted mean of metrics; each metric a raw reading placed on a published curve.
 
-export const MODEL_VERSION = '1.3';
+export const MODEL_VERSION = '1.4';
 
-// Singapore total mid-year population (SingStat, June 2025), for the per-100k metrics.
-export const POPULATION = 6_110_000;
+// A planning area is scored when at least this share of the index can be measured there: every
+// area with people in it is read, but one where most metrics cannot be (no homes, no food places
+// with hours) is shown without a score rather than ranked on what little is left.
+export const MIN_COVERAGE = 50;
+
 
 export const PILLARS = [
   {
@@ -84,63 +87,67 @@ export const PILLARS = [
     weight: 26,
     tint: 'mobility',
     justification:
-      'A compact city is only liveable if movement is easy. Mobility sits just below the weather in weight: it shapes every commute and errand, but a bad hour on the road costs less of a day than a bad week of air. Most journeys here are made without a car, so the network itself carries the largest share of the pillar: bus stops and rail stations first, then how much of each network is running at this hour, how much on-demand supply and parking the road is offering, and how much of a journey the traffic is taking.',
+      'A compact city is only liveable if movement is easy. Mobility sits just below the weather in weight: it shapes every commute and errand, but a bad hour on the road costs less of a day than a bad week of air. Most journeys here are made without a car, so walking access from home to the network carries most of the pillar: how many residents live within a short walk of a bus stop and of a train station, and how much of that walk is sheltered from rain and sun. The rest is measured live: how freely the roads are moving, how many taxis are free for the people present at that hour, and how much parking is left.',
     metrics: [
       {
-        id: 'bus', name: 'Bus stops in service', unit: 'per 100k residents', weight: 30, live: false, clock: 'bus',
-        agency: 'Land Transport Authority',
-        dataset: 'Bus stop register (GeoJSON), refreshed quarterly',
-        endpoint: 'datasets/lta-bus-stop',
-        method: "Bus stops in LTA's national register per 100,000 residents, cut back to the share of the bus network running at the minute of the reading, then divided by the mid-year population.",
-        normalisation: "Scored as density, so a larger population is not flattered by a fixed number of stops. The curve is calibrated to the register's current spread, about 85 stops per 100,000 island-wide, and continues below it so that a network that has stopped running reads as stopped rather than merely thin.",
-        curve: [[0, 3], [20, 16], [40, 25], [55, 48], [70, 70], [85, 88], [100, 97], [120, 100]],
-        areaUnit: 'stops in area',
-        areaCurve: [[0, 0], [10, 28], [20, 40], [50, 62], [75, 72], [100, 78], [150, 86], [200, 93], [280, 98], [320, 100]],
-        fmt: 'int',
-      },
-      {
-        id: 'rail', name: 'Rail stations in service', unit: 'per 100k residents', weight: 25, live: false, clock: 'rail',
-        agency: 'Land Transport Authority',
-        dataset: 'MRT and LRT station register (GeoJSON), refreshed twice yearly',
-        endpoint: 'datasets/lta-mrt-station-exit',
-        method: "Distinct stations in LTA's register, MRT and LRT together, cut back to the share of the rail network running at the minute of the reading, per 100,000 residents.",
-        normalisation: 'Scored on density rather than the raw count: a network that grows only as fast as the population does not shorten a journey. Calibrated to about three stations per 100,000 today, and it keeps falling through the small hours, when no train is running at all.',
-        curve: [[0, 2], [0.5, 10], [1, 18], [1.5, 25], [2, 50], [2.5, 70], [3.1, 85], [3.7, 95], [4.5, 100]],
-        areaUnit: 'stations in area', areaFmt: 'int',
-        areaCurve: [[0, 4], [1, 48], [2, 72], [3, 84], [4, 89], [6, 97], [8, 100]],
-        fmt: 'dec1',
-      },
-      {
-        id: 'taxi', name: 'Taxis available', unit: 'vehicles', weight: 18, live: true,
-        agency: 'Land Transport Authority',
-        dataset: 'Real-time taxi availability',
-        endpoint: 'v1/transport/taxi-availability', areaFmt: 'int',
-        method: 'Count of taxis transmitting an available status at the latest reading.',
-        normalisation: 'Scored against the observed daily range rather than an absolute target, because fleet size drifts with the licensed fleet. It is a proxy for on-demand supply at this hour.',
-        curve: [[300, 0], [800, 20], [1400, 42], [2000, 62], [2600, 78], [3200, 90], [4000, 100]],
-        areaUnit: 'vehicles in area',
-        areaCurve: [[0, 0], [10, 24], [30, 44], [60, 60], [100, 69.5], [130, 73.7], [180, 79.5], [250, 87], [350, 100]],
-        fmt: 'thousands',
-      },
-      {
-        id: 'carpark', name: 'Car park lots available', unit: '% of lots', weight: 12, live: true,
-        agency: 'Land Transport Authority',
-        dataset: 'Real-time car park availability',
-        endpoint: 'v1/transport/carpark-availability',
-        method: 'Lots available as a share of total lots across all reporting car parks.',
-        normalisation: 'A load measure: the share of parking still free. Read alongside taxi supply it describes how much friction the road network is putting on a journey right now.',
-        curve: [[0, 0], [8, 18], [15, 34], [25, 54], [35, 70], [45, 84], [60, 96], [75, 100]],
+        id: 'bus', name: 'Homes near a bus stop', unit: '% of residents within 5 min', weight: 15, live: false,
+        agency: 'Land Transport Authority · URA · Department of Statistics',
+        dataset: 'LTA bus stop register; URA Master Plan 2025 land use; HDB building footprints; General Household Survey 2025 residents by subzone and dwelling',
+        endpoint: 'datasets/lta-bus-stop · master-plan-2025-land-use-layer · hdb-existing-building',
+        method: "The share of residents whose home is within a five-minute walk (400 metres by the street) of a bus stop. Residents are placed on their homes: General Household Survey 2025 residents by subzone and dwelling type, on the HDB blocks, private non-landed land and landed lots of the URA Master Plan 2025 land-use layer, shared by permitted floor area. Walks are straight-line distance × 1.3 for the street network, at 80 metres a minute.",
+        normalisation: 'Scored against the spread across Singapore, weighted by residents: the 10th percentile (95.8%) scores 35, the 25th (96.7%) 55, the median (98.9%) 70, the 75th (99.8%) 85 and the 90th (99.96%) 95; 90% scores 25 and half of residents 5.',
+        curve: [[0, 0], [50, 5], [70, 15], [90.5, 25], [95.8, 35], [96.7, 55], [98.9, 70], [99.8, 85], [99.96, 95], [100, 100]],
         fmt: 'pct1',
       },
       {
-        id: 'congestion', name: 'Road congestion pressure', unit: '% of free flow lost', weight: 15, live: false, clock: 'congestion',
-        agency: 'Land Transport Authority',
-        dataset: 'Published peak-hour congestion profile, weekday and weekend',
-        endpoint: 'editorial profile, no feed',
-        method: "The share of a free-flow journey that traffic takes at the minute of the reading, read from Singapore's published weekday and weekend congestion profile. There is no keyless real-time congestion feed for the island, so this is the published shape of the day rather than a sensor reading, and the app says so wherever it appears.",
-        normalisation: 'Scored inversely: free-flowing roads score full marks, and the two commutes, around 08:00 and 18:00, score lowest. Weekends carry a flatter, later peak. The full hour-by-hour profile is published, so any reader can hold it against their own journey.',
-        curve: [[0, 100], [8, 94], [16, 82], [24, 66], [32, 50], [40, 32], [48, 16], [60, 4], [80, 0]],
+        id: 'rail', name: 'Homes near a train station', unit: '% of residents within 10 min', weight: 20, live: false,
+        agency: 'Land Transport Authority · URA · Department of Statistics',
+        dataset: 'LTA MRT and LRT station exits; URA Master Plan 2025 land use; HDB building footprints; General Household Survey 2025 residents by subzone and dwelling',
+        endpoint: 'datasets/lta-mrt-station-exit · master-plan-2025-land-use-layer · hdb-existing-building',
+        method: "The share of residents whose home is within a ten-minute walk (800 metres by the street) of an MRT or LRT station exit. Residents are placed on their homes: General Household Survey 2025 residents by subzone and dwelling type, on the HDB blocks, private non-landed land and landed lots of the URA Master Plan 2025 land-use layer, shared by permitted floor area. Walks are straight-line distance × 1.3 for the street network, at 80 metres a minute.",
+        normalisation: "Anchored on the Land Transport Master Plan 2040 goal of eight in ten households within a ten-minute walk of a train station, which scores 85; six in ten scores 65, four in ten 45, none zero, and every home within the walk full marks.",
+        curve: [[0, 0], [20, 22], [40, 45], [60, 65], [80, 85], [100, 100]],
         fmt: 'pct0',
+      },
+      {
+        id: 'shelter', name: 'Sheltered walk to transport', unit: '% of the walk under cover', weight: 15, live: false,
+        agency: 'OpenStreetMap · Land Transport Authority · URA · HDB · Department of Statistics',
+        dataset: 'OpenStreetMap covered walkways, linkways, arcades, covered steps, underpasses and indoor corridors; LTA bus stops and MRT/LRT station exits; HDB building footprints; residents placed on their homes (General Household Survey 2025, URA Master Plan 2025 land use)',
+        endpoint: 'overpass-api.de · datasets/lta-bus-stop · lta-mrt-station-exit · hdb-existing-building',
+        method: "How much of the walk from home to the nearest bus stop or station exit is under a roof, which keeps off both rain and sun: universal design for older residents, people with prams or wheelchairs, and everyone in a downpour or the afternoon heat. The straight line from each home to its nearest stop is sampled every 10 metres; a sample is under cover if it lies within 15 metres of a covered way mapped in OpenStreetMap or inside an HDB block's footprint (its void deck). Averaged over residents. OpenStreetMap is mapped by volunteers and not every linkway is in it, so the measure is a floor: real cover is at least this. Lifts are not scored: HDB's Lift Upgrading Programme and LTA's barrier-free stations leave no open register of homes or stations without step-free access.",
+        normalisation: 'Scored against the spread across Singapore, weighted by residents: the 10th percentile (25%) scores 35, the 25th (30%) 55, the median (37%) 70, the 75th (47%) 85 and the 90th (49%) 95; no cover scores zero and a walk under cover all the way full marks.',
+        curve: [[0, 0], [25.2, 35], [30.3, 55], [37.1, 70], [47, 85], [49.2, 95], [100, 100]],
+        fmt: 'pct0',
+      },
+      {
+        id: 'taxi', name: 'Taxis available', unit: 'per 100k people present', weight: 20, live: true,
+        agency: 'Land Transport Authority · Department of Statistics',
+        dataset: 'Real-time taxi availability; General Household Survey 2025 residents, and employed residents by area of residence and of workplace',
+        endpoint: 'v1/transport/taxi-availability',
+        method: "Taxis transmitting an available status at the latest reading, per 100,000 people present at that hour. By planning area, the available taxis inside the boundary per 100,000 people present there. People present: at night and at weekends, the residents (General Household Survey 2025); in weekday working hours (9 am to 6 pm), the residents less those who travel to work plus the residents who work in the area (GHS 2025 tables of employed residents by area of residence and of workplace). Hotel guests are added: every licensed hotel's rooms (Hotels Licensing Board register) times the latest published monthly occupancy rate, one guest per occupied room, in the hotel's area outside working hours and island-wide in them. Other non-residents (work-pass holders and visitors staying elsewhere) are not in any published count by area and are not counted.",
+        normalisation: 'Scored against the spread across Singapore on a weekday afternoon, weighted by people present: the 10th percentile (33 per 100,000) scores 35, the 25th (69) 55, the median (83) 70, the 75th (95) 85 and the 90th (123) 95.',
+        curve: [[0, 0], [33, 35], [69, 55], [83, 70], [95, 85], [123, 95], [200, 100]],
+        fmt: 'int',
+      },
+      {
+        id: 'traffic', name: 'Road traffic', unit: 'flow score', weight: 20, live: true,
+        agency: 'Google Maps traffic layer',
+        dataset: 'Google Maps live traffic layer (map tiles, read without a key)',
+        endpoint: 'mt.google.com/vt · lyrs=traffic',
+        method: "Read from the colours Google Maps draws on the roads. The island's traffic layer is fetched as map tiles (zoom 13, expressways and main roads) with every other map feature switched off, and each road pixel is matched to Google's four traffic colours: green (no delays), orange, red and dark red (the slowest). The four are scored on equal steps (100, 67, 33 and 0) and averaged over the road Google draws, so the reading is a length-weighted score of how freely the roads are moving. By planning area, the road inside its boundary; an area with less than about a kilometre of drawn road is not read. Google keeps no past traffic: the record holds what was read at each recorded reading, and a day rebuilt afterwards has no traffic reading.",
+        normalisation: "The flow score is used as it is: every road clear scores 100, every road at Google's slowest colour scores zero.",
+        curve: [[0, 0], [100, 100]],
+        fmt: 'int',
+      },
+      {
+        id: 'carpark', name: 'Car park lots available', unit: '% of lots', weight: 10, live: true,
+        agency: 'Housing & Development Board',
+        dataset: 'Real-time availability of HDB car parks (about 2,000 public car parks in HDB estates); HDB car park information (positions)',
+        endpoint: 'v1/transport/carpark-availability',
+        method: "Lots available as a share of total lots across all reporting HDB car parks, read live. By planning area, the area's own HDB car parks, placed from HDB's car park register (positions in SVY21, converted to latitude and longitude); an area with no HDB car park has no reading. A full car park means the area is busy with drivers. Private, mall, condominium and URA car parks are not in this feed: the ones that publish availability need a key.",
+        normalisation: 'A load measure: the share of parking still free.',
+        curve: [[0, 0], [8, 18], [15, 34], [25, 54], [35, 70], [45, 84], [60, 96], [75, 100]],
+        fmt: 'pct1',
       },
     ],
   },
@@ -152,36 +159,36 @@ export const PILLARS = [
     weight: 22,
     tint: 'housing',
     justification:
-      'Housing is the largest line in every household budget and the slowest thing to change, which is why it is weighted below the daily conditions but above cuisine. This pillar leans on how a home actually feels to live in day to day, then adds price pressure where the series is available.',
+      'Housing is the largest line in every household budget and the slowest thing to change, which is why it is weighted below the daily conditions but above cuisine. The pillar measures what a home costs to rent against what households earn, how fast home prices are moving, and how fast everyday prices are rising. Each housing measure covers HDB flats and condominiums, and price momentum landed homes too, weighted by how many residents live in each. Private sale prices are not published without a key, so the cost of a home is measured by its rent.',
     metrics: [
       {
-        id: 'heat', name: 'Home heat exposure', unit: '°C', weight: 35, live: true,
-        agency: 'National Environment Agency',
-        dataset: 'Real-time air temperature, island station network',
-        endpoint: 'v2/real-time/api/air-temperature',
-        method: 'Island mean air temperature, read as the heat load a home carries without cooling.',
-        normalisation: 'The same station data as the weather pillar, scored in the opposite direction: here cooler is simply better, because this is a measure of what a household must spend to stay comfortable.',
-        curve: [[21, 100], [24, 100], [26, 92], [28, 74], [30, 50], [32, 26], [34, 8], [36, 0]],
-        fmt: 'dec1',
-      },
-      {
-        id: 'rainhouse', name: 'Rain exposure at home', unit: '% of stations', weight: 25, live: true,
-        agency: 'National Environment Agency',
-        dataset: 'Real-time rainfall, island station network',
-        endpoint: 'v2/real-time/api/rainfall',
-        method: 'Share of stations recording rain, as a proxy for how many estates are dealing with wet balconies and drying laundry indoors.',
-        normalisation: 'Scored on the same coverage curve as the weather pillar. It is deliberately a small weight: rain is an annoyance at home, not a cost.',
-        curve: [[0, 100], [10, 92], [25, 74], [40, 52], [60, 26], [80, 8], [100, 0]],
+        id: 'rti', name: 'Rent to income', unit: '% of household income', weight: 40, live: false,
+        agency: 'HDB · URA · Department of Statistics',
+        dataset: 'HDB median rent by town and flat type, quarterly; HDB resale floor areas; URA rentals of non-landed residential buildings by project, quarterly; OpenStreetMap residential names; residents by dwelling type (General Household Survey 2025); median monthly household market income',
+        endpoint: 'datastore/median-rent-by-town-and-flat-type · datastore/resale-flat-prices · datastore/rentals-of-non-landed-residential-buildings',
+        method: "The monthly rent of a home, at the rent per square metre of the homes residents live in, as a share of the median household income. Rent per square metre: for HDB flats, the median rent of each flat size in the town over the median floor area of that size resold there in the last three complete months; for condominiums and apartments, the median of URA's project medians, weighted by rental contracts, in the latest quarter published. Projects are placed in planning areas by matching their names to OpenStreetMap; an area with fewer than 20 placed contracts takes the island-wide figure. Each kind of home is weighted by the residents living in it, and every home is priced at the size of the most common home, the HDB 4-room flat (its median floor area in resales), so that rents compare. Landed homes have no published rents and are left unpriced; the measure is scored only where priced homes house at least half of residents (the same bar as an area's coverage), and the share priced is recorded with it.",
+        normalisation: 'Anchored on the 30% rent-burden line, which scores 60: 20% of income or less scores 90 and above, 40% scores 34 and half of income or more scores near zero.',
+        curve: [[15, 100], [20, 90], [25, 76], [30, 60], [35, 46], [40, 34], [50, 12], [55, 0]],
         fmt: 'pct0',
       },
       {
-        id: 'rpi', name: 'HDB resale price momentum', unit: 'year on year', weight: 40, live: false,
-        agency: 'Housing & Development Board',
-        dataset: 'Resale flat prices, monthly transaction register',
-        endpoint: 'datastore/resale-flat-prices',
-        method: 'Median resale price of the flats registered in the latest month, against the same month a year earlier, computed from the transactions themselves rather than a quarterly index. By area, the HDB town of the same name is used where one exists.',
+        id: 'rpi', name: 'Home price momentum', unit: 'year on year', weight: 30, live: false,
+        agency: 'Housing & Development Board · URA',
+        dataset: 'HDB resale flat prices, monthly; URA private residential property price index (landed, non-landed), quarterly; residents by dwelling type (General Household Survey 2025)',
+        endpoint: 'datastore/resale-flat-prices · datastore/private-residential-property-price-index',
+        method: 'How fast the price of the homes residents live in is moving. HDB flats: the median resale price by size over the last three complete months, against the same months a year earlier (by area, its HDB town where there are 30 sales either side). Private homes: the URA price index for landed and for non-landed homes against a year earlier, for the latest quarter published. Weighted by the residents living in each kind of home.',
         normalisation: 'Scored so that flat or gently rising prices sit near full marks and sharp appreciation is penalised, since it is the pace of change, not the level, that prices a generation out.',
         curve: [[-4, 78], [0, 100], [2, 96], [4, 84], [6, 64], [8, 42], [12, 16], [16, 0]],
+        fmt: 'signedPct',
+      },
+      {
+        id: 'cpi', name: 'Consumer price inflation', unit: 'year on year', weight: 30, live: false,
+        agency: 'Department of Statistics',
+        dataset: 'Consumer Price Index, all items, change on a year earlier, monthly',
+        endpoint: 'datastore/consumer-price-index',
+        method: 'All-items CPI against the same month a year earlier, for the latest month published (CPI for a month is released around the 23rd to 25th of the next, and is taken as known from the 26th). The same figure city-wide and in every area.',
+        normalisation: 'Anchored on price stability: 1–2% a year scores full marks, 3% scores 80, 4% scores 60, 6% scores 28; falling prices score slightly below full marks.',
+        curve: [[-1, 80], [0, 95], [1, 100], [2, 100], [3, 80], [4, 60], [5, 42], [6, 28], [8, 8], [10, 0]],
         fmt: 'signedPct',
       },
     ],
@@ -194,37 +201,45 @@ export const PILLARS = [
     weight: 18,
     tint: 'cuisine',
     justification:
-      'Hawker food is the quiet infrastructure of Singaporean life: cheap, fast, and within reach of nearly every block. It carries the smallest weight because it changes slowly and rarely fails outright, but when access does thin out, the cost lands hardest on the people with the least. It thins out most sharply after the dinner hour, when most stalls pull their shutters down and the 24-hour centres carry the island alone.',
+      'Hawker food is the quiet infrastructure of Singaporean life: cheap, fast, and within reach of nearly every block. It carries the smallest weight because it changes slowly and rarely fails outright, but when access does thin out, the cost lands hardest on the people with the least. The pillar counts the hawker centres and licensed food outlets, how far the walk is, and how much of the food on the map is actually open at this hour.',
     metrics: [
       {
-        id: 'hawker', name: 'Hawker centres serving', unit: 'per 100k residents', weight: 45, live: false, clock: 'hawker',
-        agency: 'National Environment Agency',
-        dataset: 'Register of government markets and hawker centres',
+        id: 'hawker', name: 'Hawker centres', unit: 'per 100k people present', weight: 30, live: false,
+        agency: 'National Environment Agency · Department of Statistics',
+        dataset: 'Register of government markets and hawker centres; General Household Survey 2025 residents, and employed residents by area of residence and of workplace',
         endpoint: 'datasets/hawker-centres',
-        method: "Number of government hawker centres per 100,000 residents, from NEA's national register divided by the mid-year population, then cut back to the share of centres still serving at the minute of the reading.",
-        normalisation: "Scored against a density target rather than a count, so the measure stays fair as the population grows and new towns are built. The curve is calibrated to the register's real spread, which runs around two centres per 100,000 residents nationally, so a city with its shutters down reads as the thin access it is.",
-        curve: [[0, 0], [0.5, 40], [1, 70], [1.5, 86], [2, 94], [2.5, 100]],
-        areaUnit: 'centres serving in area',
-        areaCurve: [[0, 30], [0.5, 46], [1, 57], [1.75, 70], [2.5, 79], [4, 90], [6, 97], [8, 100]],
+        method: "Government hawker centres in NEA's register per 100,000 people present at that hour, so the business district at lunch is set against its daytime crowd. By planning area, the centres inside the boundary. People present: at night and at weekends, the residents (General Household Survey 2025); in weekday working hours (9 am to 6 pm), the residents less those who travel to work plus the residents who work in the area (GHS 2025 tables of employed residents by area of residence and of workplace). Hotel guests are added: every licensed hotel's rooms (Hotels Licensing Board register) times the latest published monthly occupancy rate, one guest per occupied room, in the hotel's area outside working hours and island-wide in them. Other non-residents (work-pass holders and visitors staying elsewhere) are not in any published count by area and are not counted.",
+        normalisation: 'Scored against the daytime spread across Singapore, weighted by people present: none scores 20, the 10th percentile (0.9 per 100,000) 35, the 25th (0.93) 55, the median (2.2) 70, the 75th (5.1) 85 and the 90th (7.2) 95.',
+        curve: [[0, 20], [0.89, 35], [0.93, 55], [2.16, 70], [5.05, 85], [7.2, 95], [15, 100]],
         fmt: 'dec1',
       },
       {
-        id: 'variety', name: 'Licensed food establishments', unit: 'outlets', weight: 30, live: false,
-        agency: 'Singapore Food Agency',
-        dataset: 'Licensed food establishments',
+        id: 'licensed', name: 'Licensed food establishments', unit: 'per 100k residents', weight: 20, live: false, cityOnly: true,
+        agency: 'Department of Statistics · NEA · SFA',
+        dataset: 'Licensed food establishments (end of period), annual: food shops, food stalls, hawker stalls, supermarkets and non-retail',
         endpoint: 'datastore/licensed-food-establishments',
-        method: 'Count of licensed food outlets nationally, as a measure of choice beyond the hawker tray.',
-        normalisation: 'Scored on a log scale, because the difference between 30,000 and 35,000 outlets matters less than the difference between 5,000 and 10,000.',
-        curve: [[5000, 20], [10000, 46], [20000, 72], [35000, 90], [50000, 100]],
-        fmt: 'thousands',
+        method: 'All licensed food establishments at the end of the latest published year, per 100,000 residents. City-wide only: the series is not published by area.',
+        normalisation: "Scored against Singapore's own decade: 2015's 1,184 per 100,000 scores 70, 1,300 scores 82 and 1,500 full marks; 1,000 scores 50.",
+        curve: [[800, 20], [1000, 50], [1184, 70], [1300, 82], [1500, 100]],
+        fmt: 'int',
       },
       {
-        id: 'proximity', name: 'Walk to the nearest hawker centre', unit: 'minutes', weight: 25, live: false,
-        agency: 'National Environment Agency',
-        dataset: 'Hawker centres (GeoJSON), with location',
-        endpoint: 'datasets/hawker-centres',
-        method: 'Median walking time from each bus stop — a proxy for where people live and arrive — to the nearest hawker centre, computed from the published coordinates with a 1.3× street-network detour at 80 metres a minute.',
-        normalisation: 'Scored so that ten minutes or less is full marks, matching the widely used planning norm for a neighbourhood amenity.',
+        id: 'open', name: 'Food places open now', unit: '% open', weight: 30, live: true,
+        agency: 'OpenStreetMap contributors',
+        dataset: 'Restaurants, cafes, fast food and food courts with published opening hours',
+        endpoint: 'overpass-api.de (amenity=restaurant|cafe|fast_food|food_court, opening_hours)',
+        method: 'Of the food places on OpenStreetMap whose opening hours are published, the share open at this minute of this weekday. By planning area, the places inside the boundary, where at least 15 have hours. Public-holiday hours are not applied. A sample, not a census: about 1,950 places carry published hours, against some 53,000 licensed food establishments, so it reads the rhythm of the island\'s opening hours rather than counting every stall. Re-scored past days use the hours as published now.',
+        normalisation: 'Most of the island open, as at lunch, scores near full marks; a quarter open scores 45; only the 24-hour places open scores low.',
+        curve: [[0, 0], [10, 20], [25, 45], [40, 65], [55, 82], [70, 94], [80, 100]],
+        fmt: 'pct0',
+      },
+      {
+        id: 'proximity', name: 'Walk from home to a hawker centre', unit: 'minutes', weight: 20, live: false,
+        agency: 'National Environment Agency · URA · Department of Statistics',
+        dataset: 'Hawker centres (GeoJSON); URA Master Plan 2025 land use; HDB building footprints; General Household Survey 2025 residents by subzone and dwelling',
+        endpoint: 'datasets/hawker-centres · master-plan-2025-land-use-layer · hdb-existing-building',
+        method: "The median walk from residents' homes to the nearest government hawker centre. Residents are placed on their homes: General Household Survey 2025 residents by subzone and dwelling type, on the HDB blocks, private non-landed land and landed lots of the URA Master Plan 2025 land-use layer, shared by permitted floor area. Walks are straight-line distance × 1.3 for the street network, at 80 metres a minute.",
+        normalisation: 'Scored so that ten minutes or less is near full marks, matching the widely used planning norm for a neighbourhood amenity.',
         curve: [[4, 100], [8, 96], [12, 78], [16, 52], [20, 26], [25, 0]],
         fmt: 'minutes',
       },
@@ -236,34 +251,9 @@ export const ALL_METRICS = PILLARS.flatMap((p) =>
   p.metrics.map((m) => ({ ...m, pillarId: p.id, pillarName: p.name, pillarWeight: p.weight })),
 );
 
-// Structural metrics: describe the fabric of the city and are not adjusted for the hour.
-export const STRUCTURAL = ['rpi', 'variety', 'proximity'];
+// Structural metrics: describe the fabric of the city and do not change with the hour.
+export const STRUCTURAL = ['bus', 'rail', 'shelter', 'rti', 'rpi', 'cpi', 'hawker', 'licensed', 'proximity'];
 export const isTimeSensitive = (id) => !STRUCTURAL.includes(id);
-
-// Service clocks: share of each network running at a given minute of the Singapore day.
-export const SERVICE_CLOCKS = {
-  bus: {
-    label: 'Bus',
-    note: 'Regular services run from about half past five in the morning until just past midnight. Between one and half past five only the night services are on the road, roughly one route in seven.',
-    curve: [[0, 0.55], [60, 0.3], [90, 0.14], [330, 0.14], [390, 0.7], [430, 1], [1370, 1], [1410, 0.8], [1440, 0.55]],
-  },
-  rail: {
-    label: 'Rail',
-    note: 'Trains run from about half past five until the last service around half past midnight. Nothing runs on the tracks between one and five, and the first and last hours of the day carry only part of the network.',
-    curve: [[0, 0.4], [30, 0.15], [60, 0.04], [330, 0.04], [360, 0.55], [400, 1], [1350, 1], [1380, 0.7], [1410, 0.4], [1440, 0.4]],
-  },
-  hawker: {
-    label: 'Hawker',
-    note: 'Stalls open early and serve through lunch, thin out after the dinner hour, and by eleven at night only the 24-hour centres and late coffeeshops are still serving.',
-    curve: [[0, 0.12], [300, 0.12], [330, 0.35], [390, 0.7], [480, 1], [840, 1], [960, 0.9], [1140, 0.8], [1260, 0.5], [1350, 0.25], [1440, 0.12]],
-  },
-};
-
-// Published congestion profile: % of free-flow journey time lost, by minute of day.
-export const CONGESTION_PROFILE = {
-  weekday: [[0, 3], [300, 3], [360, 12], [420, 30], [480, 44], [540, 36], [600, 24], [720, 21], [840, 20], [960, 28], [1050, 40], [1080, 46], [1140, 38], [1230, 22], [1320, 10], [1440, 3]],
-  weekend: [[0, 5], [360, 4], [480, 9], [600, 17], [720, 22], [840, 21], [960, 20.5], [1080, 25], [1200, 19], [1320, 10], [1440, 5]],
-};
 
 export const BANDS = [
   { label: 'Poor', from: 0, to: 50 },

@@ -6,8 +6,10 @@
 # basis (in practice a few times a day), so the published page does not depend on it for "now": it
 # computes the live city reading in the visitor's browser and falls back to this job's last reading.
 #
-# No secrets are needed: the feeds are keyless public data, and the only credential is the
-# short-lived GITHUB_TOKEN GitHub creates for each run, limited by `permissions` below.
+# No API keys: every source is keyless public data. The only credential is the short-lived
+# GITHUB_TOKEN GitHub creates for each run, limited by `permissions` below.
+# Each run also publishes base.json: population, housing costs, CPI, food licences, the weekly
+# opening-hours table, which the browser combines with live feeds.
 
 name: Record the index
 
@@ -15,6 +17,11 @@ on:
   schedule:
     - cron: '7,37 * * * *' # every 30 min, off the top of the hour when GitHub is busiest
   workflow_dispatch: # "Run workflow" button
+    inputs:
+      rescore:
+        description: 'Re-score the record from 1 Nov with the current model and inputs (about 5 minutes)'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore: ['data/**']
@@ -29,7 +36,7 @@ concurrency:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45 # a re-score reads every day of the record again
     permissions:
       contents: write # commit the record back to this repository
     steps:
@@ -42,7 +49,7 @@ jobs:
 
       - run: npm ci
 
-      # Structural datasets (boundaries, bus stops, hawker centres, resale) are re-downloaded
+      # Structural datasets (boundaries, registers, resale, rents, opening hours) are re-downloaded
       # only when their own TTL expires; between runs they live in the Actions cache.
       - uses: actions/cache@v4
         with:
@@ -53,14 +60,22 @@ jobs:
       - name: Build the static site
         run: npm run build:static
 
+      - name: Re-score the record
+        if: ${{ inputs.rescore }}
+        run: node scripts/rescore.js
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144 # the Master Plan land-use layer is about 190 MB
+
       - name: Take a reading and record it
         run: node scripts/record.js dist/data
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144 # the Master Plan land-use layer is about 190 MB
 
       - name: Commit the record
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshots.json data/readings
+          git add data/snapshots.json data/readings data/seed
           if git diff --cached --quiet; then
             echo "Nothing new to record."
           else

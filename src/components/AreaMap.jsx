@@ -34,7 +34,12 @@ function Choropleth({ viewBox, areas, selected, hovered, onHover, onSelect }) {
             onPointerLeave={() => onHover(null)}
             onClick={() => onSelect(a.name)}
           >
-            <title>{a.name}{s == null ? ' — no reading' : ` — ${s.toFixed(1)}`}</title>
+            <title>
+              {a.name}
+              {a.index?.notScored
+                ? ` — not scored: too little of the index can be measured here (${Math.round(a.index.coverage)}%)`
+                : s == null ? ' — no reading' : ` — ${s.toFixed(1)}`}
+            </title>
           </path>
         );
       })}
@@ -54,7 +59,7 @@ function Legend() {
       ))}
       <span className="ml-auto flex items-center gap-1.5">
         <span className="h-2 w-2.5 bg-paper-deep" />
-        <span className="text-[9px] uppercase tracking-[0.12em] text-ink-faint">no reading</span>
+        <span className="text-[9px] uppercase tracking-[0.12em] text-ink-faint">not scored · too little measurable</span>
       </span>
     </div>
   );
@@ -72,6 +77,7 @@ export default function AreaMap({ areaData, loading, error, selected, hovered, o
           <div className="mt-1 flex items-baseline gap-2">
             <span className="display truncate text-[14px]">{focus ? focus.name : 'Singapore, area by area'}</span>
             {score != null && <span className="numeral shrink-0 text-[14px] tabular-nums">{score.toFixed(1)}</span>}
+            {focus?.index?.notScored && <span className="shrink-0 text-[9px] uppercase tracking-[0.12em] text-ink-faint">not scored</span>}
           </div>
         </div>
         <span className="eyebrow shrink-0 pt-0.5 text-right">{focus ? 'tap to pin' : 'tap an area'}</span>

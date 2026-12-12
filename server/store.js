@@ -2,6 +2,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { MODEL_VERSION } from '../shared/model.js';
 import { DATA_DIR } from './static-data.js';
 
 const FILE = path.join(DATA_DIR, 'snapshots.json');
@@ -34,6 +35,7 @@ export function areaScores(areas) {
 export function toSnapshot(date, index, source, readAt, areas) {
   return {
     date,
+    model: MODEL_VERSION,
     overall: index.overall,
     coverage: index.coverage,
     source,

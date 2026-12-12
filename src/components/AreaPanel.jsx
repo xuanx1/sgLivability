@@ -1,4 +1,4 @@
-import { bandLabel } from '../../shared/model.js';
+import { MIN_COVERAGE, bandLabel } from '../../shared/model.js';
 import { TINT_BG, clockLabel, hydrate, titleCase } from '../lib/format.js';
 import { PillarTip, ScoreRule } from './ui.jsx';
 
@@ -74,6 +74,31 @@ export default function AreaPanel({ areaData, loading, error, focus, onOpenPilla
   const strongest = sorted.slice(-3).reverse();
   const med = sorted[Math.floor(sorted.length / 2)] ?? null;
 
+  if (focus?.index?.notScored) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex items-center justify-between">
+          <span className="eyebrow">Planning area</span>
+          <span className="eyebrow">{clockLabel(areaData.computedAt)}</span>
+        </div>
+        <h1 className="display mt-3 text-[1.3rem] leading-[1.14] lg:text-[1.5rem]">{titleCase(focus.name)}</h1>
+        <div className="mt-3 flex items-start">
+          <span className="numeral text-[clamp(3rem,6vw,4.6rem)] leading-[0.85]">—</span>
+        </div>
+        <div className="mt-3">
+          <span className="text-[10px] uppercase tracking-[0.18em] text-brand">Not scored</span>
+        </div>
+        <p className="mt-4 text-[11.5px] leading-[1.65] text-ink-soft">
+          {`${(focus.residents ?? 0).toLocaleString('en-US')} residents`}
+          {focus.present != null && `, ${focus.present.toLocaleString('en-US')} people present at this hour`}. Only{' '}
+          {Math.round(focus.index.coverage)}% of the index can be measured here, against the {MIN_COVERAGE}% an area needs to be
+          scored: with few or no homes, the walks from home and the housing measures cannot be read, and the area is shown
+          rather than ranked on what little is left.
+        </p>
+      </div>
+    );
+  }
+
   if (focus) {
     const idx = hydrate(focus.index, { area: true });
     return (
@@ -92,9 +117,12 @@ export default function AreaPanel({ areaData, loading, error, focus, onOpenPilla
         </div>
         <ScoreRule score={idx.overall} />
         <p className="mt-4 text-[11.5px] leading-[1.65] text-ink-soft">
-          {Math.round(idx.coverage)}% of this area&apos;s index is reporting live. Weather and taxi readings come from the stations nearest
-          this area, while bus stops, rail stations and hawker centres are counted inside its boundary. Each metric is scored on a curve
-          written for its own scale.
+          {Math.round(idx.coverage)}% of this area&apos;s index is reporting.
+          {focus.residents != null && ` ${focus.residents.toLocaleString('en-US')} residents`}
+          {focus.present != null && `, ${focus.present.toLocaleString('en-US')} people present at this hour`}. Weather comes from the
+          stations nearest this area. Walks to bus stops, stations and hawker centres are measured from residents&apos; homes; taxis and
+          hawker centres are counted per person present. Housing is weighted by where residents live: HDB flats by size,
+          condominiums and landed homes.
         </p>
         <div className="mt-auto pt-5">
           <div className="flex items-baseline justify-between">
@@ -110,7 +138,7 @@ export default function AreaPanel({ areaData, loading, error, focus, onOpenPilla
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between">
-        <span className="eyebrow">By planning area · {scored.length}</span>
+        <span className="eyebrow">By planning area · {scored.length} scored</span>
         <span className="eyebrow">{clockLabel(areaData.computedAt)}</span>
       </div>
       <h1 className="display mt-3 text-[1.35rem] leading-[1.14] lg:text-[1.55rem]">

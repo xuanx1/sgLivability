@@ -1,31 +1,37 @@
-// Structural datasets: URA planning areas, LTA bus stops and rail stations, NEA hawker centres,
-// HDB resale transactions. Downloaded from data.gov.sg, processed once, cached to disk.
+// Structural datasets: URA planning areas, LTA bus stops and rail stations, NEA hawker centres, and
+// where residents live (server/homes.js) with their walks to each.
+// Downloaded from data.gov.sg, processed once, cached to disk. Housing, population and the other
+// published inputs live in server/inputs.js.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getJSON } from './feeds.js';
+import { SEED_DIR } from './seed.js';
+import { buildHomes } from './homes.js';
+import { getOsmLayer } from './osm.js';
 import {
-  bboxOf, centroidOf, gridSample, haversine, locate, makeProjection, median, toPath, toPolygons,
+  bboxOf, centroidOf, locate, makeProjection, toPath, toPolygons,
 } from './geo.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
 const CACHE_DIR = path.join(DATA_DIR, 'cache');
 const STATIC_FILE = path.join(CACHE_DIR, 'static.json');
-const RESALE_FILE = path.join(CACHE_DIR, 'resale.json');
 
 const STATIC_TTL = 7 * 24 * 60 * 60 * 1000;
-const RESALE_TTL = 12 * 60 * 60 * 1000;
 
 export const DATASETS = {
   planningAreas: 'd_4765db0e87b9c86336792efe8a1f7a66', // URA Master Plan 2019 Planning Area Boundary (No Sea)
   hawkers: 'd_4a086da0a5553be1d89383cd90d07ecd', // NEA Hawker Centres (GeoJSON)
   mrtExits: 'd_b39d3a0871985372d7e1637193335da5', // LTA MRT Station Exit (GeoJSON)
   busStops: 'd_3f172c6feb3f4f92a2f47d93eed2908a', // LTA Bus Stop (GeoJSON)
-  resale: 'd_8b84c4ee58e3cfc0ece0d773c8ca6abc', // HDB resale flat prices, Jan 2017 onwards
+  subzones: 'd_8594ae9ff96d0c708bc2af633048edfb', // URA Master Plan 2019 Subzone Boundary (No Sea), as used by GHS 2025
+  landUse: 'd_a8c3546b26712e35021f3a681d0353ae', // URA Master Plan 2025 Land Use Layer
+  hdbBuildings: 'd_16b157c52ed637edd6ba1232e026258d', // HDB Existing Building (footprints)
+  population: 'd_59f9cd511cc4ba054f4007f9c3bbe405', // GHS 2025 residents by planning area/subzone and dwelling type
 };
 
-const WALK_M_PER_MIN = 80;
-const DETOUR = 1.3;
+// Bumped whenever the shape of the built structural data changes, so an older cache is rebuilt.
+const STATIC_VERSION = 3;
 
 async function readJSON(file) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
@@ -39,7 +45,14 @@ async function downloadDataset(id) {
   const poll = await getJSON(`https://api-open.data.gov.sg/v1/public/api/datasets/${id}/poll-download`, { timeout: 30000, retries: 4 });
   const url = poll?.data?.url;
   if (!url) throw new Error(`No download URL for dataset ${id}`);
-  return getJSON(url, { timeout: 120000, retries: 2 });
+  return getJSON(url, { timeout: 600000, retries: 2 });
+}
+
+async function datastoreAll(id) {
+  const j = await getJSON(`https://data.gov.sg/api/action/datastore_search?resource_id=${id}&limit=5000`, { timeout: 60000, retries: 3 });
+  const recs = j?.result?.records;
+  if (!recs?.length) throw new Error(`No records for dataset ${id}`);
+  return recs;
 }
 
 async function buildStatic() {
@@ -49,7 +62,12 @@ async function buildStatic() {
   const pa = await downloadDataset(DATASETS.planningAreas); await pause();
   const bus = await downloadDataset(DATASETS.busStops); await pause();
   const mrt = await downloadDataset(DATASETS.mrtExits); await pause();
-  const hawk = await downloadDataset(DATASETS.hawkers);
+  const hawk = await downloadDataset(DATASETS.hawkers); await pause();
+  const subzonesGeo = await downloadDataset(DATASETS.subzones); await pause();
+  const hdbGeo = await downloadDataset(DATASETS.hdbBuildings); await pause();
+  const population = await datastoreAll(DATASETS.population); await pause();
+  console.log('[static] downloading the Master Plan 2025 land-use layer (about 190 MB)…');
+  const landUseGeo = await downloadDataset(DATASETS.landUse);
 
   const areas = pa.features.map((f) => {
     const polygons = toPolygons(f.geometry).map((poly) => poly.map((ring) => ring.map(([x, y]) => [x, y])));
@@ -64,7 +82,9 @@ async function buildStatic() {
 
   // Rail stations: distinct station names, positioned at the mean of their exits.
   const byStation = new Map();
+  const railExits = [];
   for (const f of mrt.features) {
+    if (f.geometry?.type === 'Point') railExits.push(f.geometry.coordinates.slice(0, 2));
     if (f.geometry?.type !== 'Point') continue;
     const name = String(f.properties.STATION_NA || '').trim();
     if (!name) continue;
@@ -83,19 +103,10 @@ async function buildStatic() {
     .filter((f) => /^(existing|interim)/i.test(String(f.properties.STATUS || '')))
     .map((f) => ({ name: f.properties.NAME, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }));
 
-  const walkToNearest = ([lon, lat]) => {
-    let best = Infinity;
-    for (const h of hawkers) {
-      const d = haversine(lat, lon, h.lat, h.lon);
-      if (d < best) best = d;
-    }
-    return (best * DETOUR) / WALK_M_PER_MIN;
-  };
-
-  const counts = areas.map(() => ({ bus: 0, rail: 0, hawker: 0, busPts: [] }));
+  const counts = areas.map(() => ({ bus: 0, rail: 0, hawker: 0 }));
   for (const p of busStops) {
     const i = locate(areas, p[0], p[1]);
-    if (i >= 0) { counts[i].bus += 1; counts[i].busPts.push(p); }
+    if (i >= 0) counts[i].bus += 1;
   }
   for (const s of railStations) {
     const i = locate(areas, s.lon, s.lat);
@@ -106,11 +117,18 @@ async function buildStatic() {
     if (i >= 0) counts[i].hawker += 1;
   }
 
-  const allWalks = busStops.map(walkToNearest);
+  // Covered ways for the sheltered-walk measure; without them that measure drops out.
+  const covered = await getOsmLayer('covered').catch((err) => { console.warn(`[static] covered ways unavailable: ${err.message}`); return null; });
+  const homes = buildHomes({
+    areas, subzonesGeo, landUseGeo, hdbGeo, population, busStops, railExits,
+    hawkers: hawkers.map((h) => [h.lon, h.lat]),
+    coveredWays: covered?.ways ?? null,
+  });
+  console.log(`[static] residents placed on ${homes.stats.homes} homes (${homes.stats.parcels} residential parcels, ${homes.stats.hdbBlocks} HDB blocks)`);
   const proj = makeProjection(areas, 1000);
 
   const outAreas = areas.map((a, i) => {
-    const pts = counts[i].busPts.length >= 3 ? counts[i].busPts : gridSample(a);
+    const h = homes.areas[a.name];
     return {
       name: a.name,
       region: a.region,
@@ -121,89 +139,44 @@ async function buildStatic() {
       busStops: counts[i].bus,
       railStations: counts[i].rail,
       hawkerCentres: counts[i].hawker,
-      walkMinutes: median(pts.map(walkToNearest)),
+      // Walking access from the homes of the area's residents (null where no one lives).
+      residents: h?.residents ?? 0,
+      busAccess: h?.busAccess ?? null,
+      railAccess: h?.railAccess ?? null,
+      walkMinutes: h?.walkMinutes ?? null,
+      shelter: h?.shelter ?? null,
     };
   });
 
   return {
     builtAt: new Date().toISOString(),
+    version: STATIC_VERSION,
     viewBox: `0 0 ${proj.width} ${proj.height}`,
     totals: {
       busStops: busStops.length,
       railStations: railStations.length,
       hawkerCentres: hawkers.length,
-      walkMinutes: median(allWalks),
+      residents: homes.city.residents,
+      busAccess: homes.city.busAccess,
+      railAccess: homes.city.railAccess,
+      walkMinutes: homes.city.walkMinutes,
+      shelter: homes.city.shelter,
+      coveredWaysBuiltAt: covered?.builtAt ?? null,
     },
+    homes: homes.stats,
     areas: outAreas,
-  };
-}
-
-// ---------- HDB resale momentum ----------
-const DATASTORE = 'https://data.gov.sg/api/action/datastore_search';
-
-async function fetchMonth(month) {
-  const prices = [];
-  let offset = 0;
-  for (;;) {
-    const url = `${DATASTORE}?resource_id=${DATASETS.resale}&fields=month,town,resale_price&limit=5000&offset=${offset}`
-      + `&filters=${encodeURIComponent(JSON.stringify({ month }))}`;
-    const j = await getJSON(url, { timeout: 60000, retries: 3 });
-    const recs = j?.result?.records || [];
-    prices.push(...recs.map((r) => ({ town: r.town, price: Number(r.resale_price) })));
-    if (recs.length < 5000) break;
-    offset += 5000;
-  }
-  return prices;
-}
-
-function shiftMonth(month, by) {
-  const [y, m] = month.split('-').map(Number);
-  const d = new Date(Date.UTC(y, m - 1 + by, 1));
-  return d.toISOString().slice(0, 7);
-}
-
-const TOWN_TO_AREA = { 'KALLANG/WHAMPOA': 'KALLANG' };
-
-async function buildResale() {
-  console.log('[static] reading HDB resale transactions…');
-  const latest = await getJSON(`${DATASTORE}?resource_id=${DATASETS.resale}&limit=1&sort=${encodeURIComponent('month desc')}`, { timeout: 30000, retries: 3 });
-  let month = latest?.result?.records?.[0]?.month;
-  if (!month) throw new Error('No resale month found');
-  let now = await fetchMonth(month);
-  // Early in a month the register is thin: fall back to the last complete month.
-  if (now.length < 600) {
-    month = shiftMonth(month, -1);
-    now = await fetchMonth(month);
-  }
-  const before = await fetchMonth(shiftMonth(month, -12));
-  const yoy = (a, b) => {
-    const ma = median(a.map((r) => r.price));
-    const mb = median(b.map((r) => r.price));
-    return ma && mb ? ((ma - mb) / mb) * 100 : null;
-  };
-  const towns = {};
-  const townNames = new Set(now.map((r) => r.town));
-  for (const t of townNames) {
-    const a = now.filter((r) => r.town === t);
-    const b = before.filter((r) => r.town === t);
-    if (a.length >= 15 && b.length >= 15) towns[TOWN_TO_AREA[t] || t] = { yoy: yoy(a, b), n: a.length };
-  }
-  return {
-    builtAt: new Date().toISOString(),
-    month,
-    transactions: now.length,
-    yoy: yoy(now, before),
-    towns,
   };
 }
 
 // ---------- Loading with disk cache ----------
 let staticPromise = null;
-let resalePromise = null;
 
 async function loadCached(file, ttl, build, label) {
-  const existing = await readJSON(file);
-  const fresh = existing && Date.now() - new Date(existing.builtAt).getTime() < ttl;
+  // The working cache, else the committed starter copy, whichever is in the current shape.
+  let existing = await readJSON(file);
+  if (existing?.version !== STATIC_VERSION) existing = await readJSON(path.join(SEED_DIR, path.basename(file)));
+  const current = existing?.version === STATIC_VERSION;
+  const fresh = current && Date.now() - new Date(existing.builtAt).getTime() < ttl;
   if (fresh) return existing;
   try {
     const built = await build();
@@ -212,7 +185,7 @@ async function loadCached(file, ttl, build, label) {
     return built;
   } catch (err) {
     console.warn(`[static] ${label} refresh failed: ${err.message}`);
-    if (existing) return existing; // stale is better than nothing
+    if (current) return existing; // stale is better than nothing, but not an older shape
     throw err;
   }
 }
@@ -225,15 +198,6 @@ export function getStatic() {
     setTimeout(() => { staticPromise = null; }, 24 * 60 * 60 * 1000).unref?.();
   }
   return staticPromise;
-}
-
-export function getResale() {
-  if (!resalePromise) {
-    resalePromise = loadCached(RESALE_FILE, RESALE_TTL, buildResale, 'resale momentum')
-      .catch((err) => { resalePromise = null; console.warn('[static] resale unavailable:', err.message); return null; });
-    setTimeout(() => { resalePromise = null; }, 6 * 60 * 60 * 1000).unref?.();
-  }
-  return resalePromise;
 }
 
 export { DATA_DIR };
