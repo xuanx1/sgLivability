@@ -95,7 +95,7 @@ export default function MethodologyDialog({ index, onClose }) {
         <p className="mt-6 max-w-[82ch] text-[12.5px] leading-[1.75] text-ink-soft">
           <span className="text-ink">The clock.</span> This is a point-in-time reading, not a daily average. {timed} of the {total} metrics
           are read at the moment of calculation, so a late-night reading differs from a morning one on taxi supply, car park lots,
-          temperature, rain, air quality and the forecast alone. Three things are counted on paper and then cut back to what is actually
+          heat stress, rain, air quality and the forecast alone. Three things are counted on paper and then cut back to what is actually
           running at that minute: the bus stops, the rail stations and the hawker centres, because a stop with no bus, a station with no
           train and a shuttered stall are not amenities. The other {total - timed} are structural: resale price momentum, licensed outlets
           and walk times. They describe the fabric of the city and are not adjusted for the hour, which is why the walk to the nearest
@@ -210,7 +210,7 @@ export default function MethodologyDialog({ index, onClose }) {
           <div>
             <p className="text-[11px] uppercase tracking-[0.16em] text-ink">Sources</p>
             <ul className="mt-3 space-y-2 text-[11.5px] leading-[1.7] text-ink-soft">
-              <li>NEA &amp; Meteorological Service Singapore — air, rain, temperature, forecast.</li>
+              <li>NEA &amp; Meteorological Service Singapore — air, rain, heat stress (WBGT), temperature, forecast.</li>
               <li>NEA — register of government markets and hawker centres, for cuisine access and walk times.</li>
               <li>Land Transport Authority — real-time taxi and car park availability.</li>
               <li>Road congestion — a published peak-hour profile of the day. No keyless live congestion feed exists for the island, so this term is modelled, not measured.</li>

@@ -83,6 +83,7 @@ export function cityReadings(feeds, stat, resale, when = new Date()) {
   const per100k = (n) => (n / POPULATION) * 100000;
   const temp = mean(temps);
   return {
+    wbgt: mean((feeds.wbgt?.stations || []).map((s) => s.value)),
     psi: feeds.psi ? max(Object.values(feeds.psi.values)) : null,
     pm25: feeds.pm25 ? max(Object.values(feeds.pm25.values)) : null,
     temp,
@@ -132,6 +133,7 @@ export function areaReadings(area, feeds, resale, clocks, taxiCounts) {
   const temp = tempSt?.value ?? null;
   const rain = rainSts ? stationShareRaining(rainSts) : null;
   return {
+    wbgt: nearest(feeds.wbgt?.stations, lat, lon)?.value ?? null,
     psi: region ? feeds.psi.values[region.name] ?? null : null,
     pm25: pmRegion ? feeds.pm25.values[pmRegion.name] ?? null : null,
     temp,

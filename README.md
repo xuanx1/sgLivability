@@ -13,7 +13,7 @@ metric is a raw reading placed on a published piecewise-linear curve. The whole 
 
 | Pillar                    | Weight | Metrics                                                                 |
 | ------------------------- | ------ | ----------------------------------------------------------------------- |
-| Air & Weather             | 34%    | PSI, PM2.5, temperature, rainfall coverage, 2-hour forecast              |
+| Air & Weather             | 34%    | PSI, PM2.5, heat stress (WBGT), rainfall coverage, 2-hour forecast       |
 | Mobility                  | 26%    | bus stops & rail stations in service (per 100k), taxis, car park lots, congestion profile |
 | Housing & Cost of Living  | 22%    | home heat exposure, rain at home, HDB resale price momentum (YoY median) |
 | Cuisine Access            | 18%    | hawker centres serving (per 100k), licensed outlets, walk to nearest centre |

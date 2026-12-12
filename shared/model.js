@@ -1,7 +1,7 @@
 // The Singapore Livability Index — scoring model (shared by server and client).
 // Four pillars, each a weighted mean of metrics; each metric a raw reading placed on a published curve.
 
-export const MODEL_VERSION = '1.2';
+export const MODEL_VERSION = '1.3';
 
 export const PILLARS = [
   {
@@ -35,13 +35,13 @@ export const PILLARS = [
         fmt: 'int',
       },
       {
-        id: 'temp', name: 'Air temperature', unit: '°C', weight: 20, live: true,
+        id: 'wbgt', name: 'Heat stress (WBGT)', unit: '°C', weight: 20, live: true,
         agency: 'National Environment Agency',
-        dataset: 'Real-time air temperature, island station network',
-        endpoint: 'v2/real-time/api/air-temperature',
-        method: 'Mean of all reporting stations, giving an island-wide figure.',
-        normalisation: 'A comfort band rather than a single ideal: 24–27°C scores full marks, with penalties either side. Heat is weighted more heavily than cool because humid heat is the harder condition to live with here.',
-        curve: [[20, 70], [22, 90], [24, 100], [27, 100], [29, 86], [31, 62], [33, 34], [35, 12], [37, 0]],
+        dataset: 'Real-time wet-bulb globe temperature, 15-minute station network',
+        endpoint: 'v2/real-time/api/weather?api=wbgt',
+        method: 'Mean wet-bulb globe temperature of all reporting stations, giving an island-wide figure. WBGT folds air temperature, humidity, sun and wind into one heat-stress reading.',
+        normalisation: 'Anchored on NEA\'s heat-stress advisory: Low below 31°C, Moderate from 31°C, High from 33°C. Up to 28°C scores near-full marks; the score falls through the Low band, crosses 55 at the Moderate line and 15 at the High line, because humid heat, not air temperature alone, is what makes being outdoors here hard.',
+        curve: [[26, 100], [28, 94], [29.5, 82], [31, 55], [32, 34], [33, 15], [35, 0]],
         fmt: 'dec1',
       },
       {

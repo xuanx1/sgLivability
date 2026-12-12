@@ -195,6 +195,27 @@ export const fetchCarparks = (at) => firstOf([
   }],
 ]);
 
+// ---------- Heat stress (WBGT) ----------
+function parseWBGT(j) {
+  const rec = j?.data?.records?.[0]; // the reading at `date`, or the latest
+  const list = rec?.item?.readings;
+  if (!list?.length) return null;
+  return {
+    timestamp: rec.datetime,
+    stations: list
+      .map((r) => ({
+        id: r.station?.id, name: r.station?.name,
+        lat: Number(r.location?.latitude), lon: Number(r.location?.longitude), value: Number(r.wbgt),
+      }))
+      .filter((s) => Number.isFinite(s.value) && Number.isFinite(s.lat) && Number.isFinite(s.lon)),
+  };
+}
+
+/** Wet-bulb globe temperature by station, every 15 minutes (v2 only). */
+export const fetchWBGT = (at) => firstOf([
+  [`${V2}/weather?api=wbgt${at ? `&date=${encodeURIComponent(at)}` : ''}`, parseWBGT],
+], at);
+
 const SAFE = async (fn) => {
   try {
     return await fn();
@@ -214,8 +235,8 @@ export async function fetchAllFeeds(at) {
   return cached(key, ttl, async () => {
     // Sequential in small groups: keyless endpoints dislike bursts.
     const [psi, pm25, temp] = await Promise.all([SAFE(() => fetchPSI(at)), SAFE(() => fetchPM25(at)), SAFE(() => fetchTemperature(at))]);
-    const [rain, forecast] = await Promise.all([SAFE(() => fetchRainfall(at)), SAFE(() => fetchForecast(at))]);
+    const [rain, forecast, wbgt] = await Promise.all([SAFE(() => fetchRainfall(at)), SAFE(() => fetchForecast(at)), SAFE(() => fetchWBGT(at))]);
     const [taxis, carparks] = await Promise.all([SAFE(() => fetchTaxis(at)), SAFE(() => fetchCarparks(at))]);
-    return { psi, pm25, temp, rain, forecast, taxis, carparks, fetchedAt: new Date().toISOString() };
+    return { psi, pm25, temp, wbgt, rain, forecast, taxis, carparks, fetchedAt: new Date().toISOString() };
   });
 }
