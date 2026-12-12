@@ -9,8 +9,11 @@ import { getJSON } from './feeds.js';
 import { SEED_DIR } from './seed.js';
 import { buildHomes } from './homes.js';
 import { getOsmLayer } from './osm.js';
+import { placeDormitories } from './dormitories.js';
+import { getWalkNetwork } from './walknet.js';
+import { getAmenities, parkTargets } from './amenities.js';
 import {
-  bboxOf, centroidOf, locate, makeProjection, toPath, toPolygons,
+  bboxOf, centroidOf, locate, makeProjection, polygonsContain, toPath, toPolygons,
 } from './geo.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
@@ -31,7 +34,7 @@ export const DATASETS = {
 };
 
 // Bumped whenever the shape of the built structural data changes, so an older cache is rebuilt.
-const STATIC_VERSION = 3;
+const STATIC_VERSION = 6;
 
 async function readJSON(file) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
@@ -119,12 +122,28 @@ async function buildStatic() {
 
   // Covered ways for the sheltered-walk measure; without them that measure drops out.
   const covered = await getOsmLayer('covered').catch((err) => { console.warn(`[static] covered ways unavailable: ${err.message}`); return null; });
+  // The path network for routed walks; without it walks are straight lines times 1.3.
+  const walkNet = await getWalkNetwork().catch((err) => { console.warn(`[static] walking network unavailable: ${err.message}`); return null; });
+  // Everyday amenities: parks (built parks' edges and the Master Plan parks they confirm), clinics,
+  // supermarkets and wet markets, primary schools.
+  const am = await getAmenities().catch((err) => { console.warn(`[static] amenities unavailable: ${err.message}`); return null; });
+  const amenities = am ? {
+    park: [...am.parks.filter((p) => p[2] === 'p').map((p) => [p[0], p[1]]), ...parkTargets(landUseGeo, { confirmWith: am.parks })],
+    clinic: am.clinics.map((c) => [c[0], c[1]]),
+    grocery: am.groceries.map((g) => [g[0], g[1]]),
+    school: am.schools.map((s) => [s[0], s[1]]),
+  } : null;
   const homes = buildHomes({
     areas, subzonesGeo, landUseGeo, hdbGeo, population, busStops, railExits,
     hawkers: hawkers.map((h) => [h.lon, h.lat]),
     coveredWays: covered?.ways ?? null,
+    walkNet,
+    amenities,
   });
   console.log(`[static] residents placed on ${homes.stats.homes} homes (${homes.stats.parcels} residential parcels, ${homes.stats.hdbBlocks} HDB blocks)`);
+  // Work-permit holders in dormitories, whom the household survey does not count.
+  const dorms = await placeDormitories(areas, landUseGeo).catch((err) => { console.warn(`[static] dormitories unavailable: ${err.message}`); return null; });
+  if (dorms) console.log(`[static] ${dorms.people} people in ${dorms.placed} of ${dorms.dorms} dormitories (${dorms.onParcels} on a land parcel)`);
   const proj = makeProjection(areas, 1000);
 
   const outAreas = areas.map((a, i) => {
@@ -145,6 +164,12 @@ async function buildStatic() {
       railAccess: h?.railAccess ?? null,
       walkMinutes: h?.walkMinutes ?? null,
       shelter: h?.shelter ?? null,
+      dormitoryPeople: dorms ? dorms.areas[a.name] ?? 0 : null,
+      parkAccess: h?.parkAccess ?? null,
+      clinicWalk: h?.clinicWalk ?? null,
+      groceryWalk: h?.groceryWalk ?? null,
+      schoolWalk: h?.schoolWalk ?? null,
+      clinics: am ? am.clinics.filter((c) => polygonsContain(a, c[0], c[1])).length : null,
     };
   });
 
@@ -161,7 +186,14 @@ async function buildStatic() {
       railAccess: homes.city.railAccess,
       walkMinutes: homes.city.walkMinutes,
       shelter: homes.city.shelter,
+      parkAccess: homes.city.parkAccess,
+      clinicWalk: homes.city.clinicWalk,
+      groceryWalk: homes.city.groceryWalk,
+      schoolWalk: homes.city.schoolWalk,
+      clinics: am ? am.clinics.length : null,
+      amenitiesBuiltAt: am?.builtAt ?? null,
       coveredWaysBuiltAt: covered?.builtAt ?? null,
+      dormitories: dorms ? { ...dorms, areas: undefined } : null,
     },
     homes: homes.stats,
     areas: outAreas,

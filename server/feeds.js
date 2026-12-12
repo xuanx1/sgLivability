@@ -3,6 +3,10 @@
 // Keyless access is rate-limited, so every response is cached in memory.
 // Runs on the server and, on the static site, in the browser (the feeds allow any origin).
 import { fetchTraffic } from './traffic.js';
+import { fetchFloodAlerts } from './flood.js';
+import { ALL_METRICS } from '../shared/model.js';
+
+const TYPICAL_READY = Boolean(ALL_METRICS.find((m) => m.id === 'traffic')?.typicalToLive);
 
 // In the browser a slow feed should drop out (the model shares its weight among the rest) rather
 // than hold up the whole reading, so requests are shorter there and not retried.
@@ -259,8 +263,12 @@ export async function fetchAllFeeds(at) {
     const [psi, pm25, temp] = await Promise.all([SAFE(() => fetchPSI(at)), SAFE(() => fetchPM25(at)), SAFE(() => fetchTemperature(at))]);
     const [rain, forecast, wbgt] = await Promise.all([SAFE(() => fetchRainfall(at)), SAFE(() => fetchForecast(at)), SAFE(() => fetchWBGT(at))]);
     const [taxis, carparks] = await Promise.all([SAFE(() => fetchTaxis(at)), SAFE(() => fetchCarparks(at))]);
-    // Google keeps no past traffic: a past moment has no traffic reading.
-    const traffic = at ? null : await SAFE(() => fetchTraffic());
-    return { psi, pm25, temp, wbgt, rain, forecast, taxis, carparks, traffic, fetchedAt: new Date().toISOString() };
+    // Google keeps no past live traffic: a past moment takes its typical traffic for that hour of the week.
+    // (Only once the typical-to-live mapping is set: until then a typical read could not be used.)
+    const traffic = at && !TYPICAL_READY ? null
+      : await SAFE(() => fetchTraffic(at ? { typicalAt: new Date(`${at.slice(0, 19)}+08:00`) } : {}));
+    // PUB's flash-flood log, back to October 2025; null when it cannot be read.
+    const floods = await SAFE(() => fetchFloodAlerts(at));
+    return { psi, pm25, temp, wbgt, rain, forecast, taxis, carparks, traffic, floods, fetchedAt: new Date().toISOString() };
   });
 }

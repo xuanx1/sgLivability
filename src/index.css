@@ -16,6 +16,7 @@
     --mobility: 96 16% 40%;
     --housing: 27 32% 46%;
     --cuisine: 350 22% 44%;
+    --everyday: 262 18% 47%;
     --font-display: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
     --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
     --font-mono: "Inter", ui-sans-serif, system-ui, sans-serif;
@@ -54,4 +55,16 @@
     letter-spacing: -.04em;
     font-weight: 500;
   }
+  /* A hairline scroller: no arrows, no track, a thin thumb that darkens on hover. */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--rule)) transparent;
+    scrollbar-gutter: stable;
+  }
+  .scroll-thin:hover { scrollbar-color: hsl(var(--ink-faint) / .6) transparent; }
+  .scroll-thin::-webkit-scrollbar { width: 4px; height: 4px; }
+  .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+  .scroll-thin::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: hsl(var(--rule)); border-radius: 2px; }
+  .scroll-thin:hover::-webkit-scrollbar-thumb { background: hsl(var(--ink-faint) / .6); }
 }

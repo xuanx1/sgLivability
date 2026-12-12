@@ -76,6 +76,11 @@ export default function App() {
         getJSON(URLS.history).then((h) => h.snapshots ?? []),
         getJSON(URLS.live).catch(() => null),
       ]);
+      // Show the last recorded reading at once; the fresh one replaces it when it is ready.
+      if (recorded) {
+        setLive((cur) => cur ?? recorded);
+        setHistory(snapshots);
+      }
       let l = null;
       try {
         const [{ computeLiveInBrowser, lacksRecordedFeeds }, base] = await Promise.all([import('./lib/browserLive.js'), getJSON(URLS.base)]);
@@ -218,9 +223,14 @@ export default function App() {
               />
             </div>
           ) : (
-            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-8 lg:min-h-0 lg:grid-rows-[repeat(2,minmax(0,1fr))]">
-              {city.pillars.map((p) => (
-                <PillarCard key={p.id} pillar={p} onOpen={(id) => setSheet({ pillar: id })} />
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-8 lg:min-h-0 lg:grid-cols-6 lg:grid-rows-[repeat(2,minmax(0,1fr))]">
+              {city.pillars.map((p, i, all) => (
+                // Two rows: the first half of the pillars wide above, the rest below.
+                <PillarCard key={p.id} pillar={p} onOpen={(id) => setSheet({ pillar: id })}
+                  className={[
+                    all.length % 2 && i === all.length - 1 ? 'sm:col-span-2' : '',
+                    all.length <= 4 || i < Math.floor(all.length / 2) ? 'lg:col-span-3' : 'lg:col-span-2',
+                  ].join(' ')} />
               ))}
             </div>
           )}

@@ -1,5 +1,6 @@
-// OpenStreetMap layers, read through the public Overpass API (no key). Each layer is cached to disk
-// and refreshed weekly; when every Overpass server fails, the cached or seed copy stands in.
+// OpenStreetMap layers, read from the local Singapore extract (osmfile.js), or through the public
+// Overpass API (no key) when the extract cannot be had. Each layer is cached to disk and refreshed
+// weekly; when both fail, the cached or seed copy stands in.
 //   covered    footways and other paths under a roof (covered walkways, linkways, arcades) and
 //              pedestrian underpasses: shelter from rain and sun
 //   residential  named residential buildings and estates, to place URA's private rental projects
@@ -7,9 +8,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CACHE_DIR, readCacheOrSeed } from './seed.js';
+import { osmQuery } from './osmfile.js';
 
-// The main Overpass server and two public mirrors of it, tried in turn.
-export const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+// Public Overpass servers, tried in turn, only when the extract is unavailable. The volunteer-run
+// main server (overpass-api.de) comes last: it bans heavy users, so the mirrors carry the load.
+export const OVERPASS = [
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+];
 const SG = 'area["ISO3166-1"="SG"][admin_level=2]->.sg;';
 const LAYER_TTL = 7 * 24 * 60 * 60 * 1000;
 
@@ -37,6 +44,20 @@ export async function overpass(query) {
   throw new Error(`Overpass unavailable (${errors.join('; ')})`);
 }
 
+/**
+ * Elements for a query named in osmfile.js, read from the local extract; its Overpass QL twin is
+ * sent to the Overpass servers only when the extract cannot be downloaded or read.
+ */
+export async function osmElements(name, query) {
+  try {
+    return await osmQuery(name);
+  } catch (err) {
+    console.warn(`[osm] ${name}: extract unavailable (${err.message}); asking Overpass`);
+    return overpass(query);
+  }
+}
+
+// Kept in step with the selectors of the same name in osmfile.js.
 // Pedestrian ways only: covered roads and road tunnels are for vehicles.
 const WALKABLE = '^(footway|path|pedestrian|steps|corridor|cycleway|living_street|service|track)$';
 const COVERED_QUERY = `[out:json][timeout:240];${SG}(`
@@ -83,7 +104,7 @@ export function getOsmLayer(name) {
       const cached = await readCacheOrSeed(file);
       if (cached && Date.now() - new Date(cached.builtAt).getTime() < LAYER_TTL) return cached;
       try {
-        const built = { builtAt: new Date().toISOString(), ...layer.shape(await overpass(layer.query)) };
+        const built = { builtAt: new Date().toISOString(), ...layer.shape(await osmElements(name, layer.query)) };
         await fs.mkdir(CACHE_DIR, { recursive: true });
         await fs.writeFile(path.join(CACHE_DIR, file), JSON.stringify(built));
         console.log(`[osm] ${name}: ${layer.count(built)} features`);

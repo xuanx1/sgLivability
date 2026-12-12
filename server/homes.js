@@ -10,20 +10,25 @@
 // area: parcel area times gross plot ratio (a parcel whose plot ratio is set case by case takes the
 // median plot ratio of its type in the planning area). An HDB parcel's share is split between its
 // blocks by footprint. From each home, the walk to the nearest bus stop, rail station exit and hawker
-// centre is the straight-line distance times a detour factor of 1.3, at 80 metres a minute.
+// centre is routed over the OpenStreetMap path network (server/walknet.js), at 80 metres a minute.
+// Where the network is not available, or a home is more than 300 metres from it, the walk is the
+// straight-line distance times a detour factor of 1.3.
 //
-// Shelter: the walk from each home to its nearest bus stop or station exit is sampled every 10 metres
-// along the straight line; a sample is under cover if it lies within 15 metres of a covered way mapped
-// in OpenStreetMap (covered walkways and linkways, arcades, covered steps, pedestrian underpasses and
-// indoor corridors) or inside an HDB block's footprint (its void deck). A roof covers the walk from
-// rain and from the sun alike.
+// Shelter: of the routed walk from each home to its nearest bus stop or station exit, the share under
+// cover: along covered ways mapped in OpenStreetMap (covered walkways and linkways, arcades, covered
+// steps, pedestrian underpasses and indoor corridors), and on the short leg from the home to the path
+// network, every 10 metres sampled, where it lies inside an HDB block's footprint (its void deck) or
+// within 15 metres of a covered way. Without the network the straight line is sampled the same way.
+// A roof covers the walk from rain and from the sun alike.
 
 import { bboxOf, centroidOf, polygonsContain, toPolygons } from './geo.js';
+import { multiSourceRoute, walkFrom } from './walknet.js';
 
 export const WALK_M_PER_MIN = 80;
 export const DETOUR = 1.3;
 export const BUS_WALK_M = 400; // a five-minute walk
 export const RAIL_WALK_M = 800; // a ten-minute walk, the Land Transport Master Plan 2040 measure
+export const PARK_WALK_M = 800; // a ten-minute walk, the NParks goal for 2030
 export const SHELTER_NEAR_M = 15; // a sample this close to a covered way is under it
 const SAMPLE_M = 10;
 const KX = 111320 * Math.cos((1.35 * Math.PI) / 180); // metres per degree of longitude in Singapore
@@ -154,7 +159,7 @@ function weightedMedian(pairs) {
  * Build the home points and the walking access of every planning area and of the island.
  * `areas` are the planning areas (with polygons and bbox); the rest are downloaded datasets.
  */
-export function buildHomes({ areas, subzonesGeo, landUseGeo, hdbGeo, population, busStops, railExits, hawkers, coveredWays = null }) {
+export function buildHomes({ areas, subzonesGeo, landUseGeo, hdbGeo, population, busStops, railExits, hawkers, coveredWays = null, walkNet = null, amenities = null }) {
   const subzones = subzonesGeo.features.map((f) => {
     const polygons = toPolygons(f.geometry);
     return { key: `${f.properties.PLN_AREA_N}|${f.properties.SUBZONE_N}`, area: f.properties.PLN_AREA_N, polygons, bbox: bboxOf(polygons) };
@@ -252,8 +257,8 @@ export function buildHomes({ areas, subzonesGeo, landUseGeo, hdbGeo, population,
   const toRail = nearestIndex(railExits);
   const toHawker = nearestIndex(hawkers);
   const covered = coveredWays?.length ? nearLines(coveredWays, SHELTER_NEAR_M) : null;
-  const inBlock = covered ? shapeIndex(blocks, 0.002) : null;
-  /** Share of the straight line from a home to a stop that is under cover. */
+  const inBlock = shapeIndex(blocks, 0.002);
+  /** Share of the straight line from a home to a point that is under cover. */
   const shelterOf = (h, p, metres) => {
     const n = Math.max(1, Math.ceil(metres / SAMPLE_M));
     let under = 0;
@@ -261,22 +266,52 @@ export function buildHomes({ areas, subzonesGeo, landUseGeo, hdbGeo, population,
       const t = (k + 0.5) / n;
       const lon = h.lon + (p[0] - h.lon) * t;
       const lat = h.lat + (p[1] - h.lat) * t;
-      if (covered(lon, lat) || inBlock(lon, lat) >= 0) under += 1;
+      if (covered?.(lon, lat) || inBlock(lon, lat) >= 0) under += 1;
     }
     return under / n;
   };
+  // Routed walks: one search over the path network from every destination of a kind at once.
+  const route = walkNet ? (targets) => walkFrom(walkNet.graph, walkNet.snap, multiSourceRoute(walkNet.graph, walkNet.snap, targets)) : null;
+  const walkBus = route?.(busStops);
+  const walkRail = route?.(railExits);
+  const walkHawker = route?.(hawkers);
+  const walkStop = route?.([...busStops, ...railExits]);
+  const coords = walkNet?.graph.coords;
+  // Everyday amenities: the walk to the nearest of each kind, routed where the network allows.
+  const AMENITY = ['park', 'clinic', 'grocery', 'school'];
+  const amenityWalk = Object.fromEntries(AMENITY.filter((k) => amenities?.[k]?.length).map((k) => {
+    const straight = nearestIndex(amenities[k]);
+    const routedTo = route?.(amenities[k]);
+    return [k, (lon, lat) => routedTo?.(lon, lat)?.metres ?? straight(lon, lat).d * DETOUR];
+  }));
+  const routed = { homes: 0, straight: 0 };
   const acc = new Map();
-  const get = (k) => { if (!acc.has(k)) acc.set(k, { people: 0, bus: 0, rail: 0, walks: [], shelter: 0 }); return acc.get(k); };
+  const get = (k) => { if (!acc.has(k)) acc.set(k, { people: 0, bus: 0, rail: 0, walks: [], shelter: 0, park: 0, clinic: [], grocery: [], school: [] }); return acc.get(k); };
   for (const h of homes) {
     const nb = toBus(h.lon, h.lat);
     const nr = toRail(h.lon, h.lat);
-    const bus = nb.d * DETOUR;
-    const rail = nr.d * DETOUR;
-    const hawk = (toHawker(h.lon, h.lat).d * DETOUR) / WALK_M_PER_MIN;
-    const stop = nb.d <= nr.d ? nb : nr;
-    const shelter = covered && stop.p ? shelterOf(h, stop.p, stop.d) : null;
+    const rb = walkBus?.(h.lon, h.lat);
+    const rr = walkRail?.(h.lon, h.lat);
+    const rh = walkHawker?.(h.lon, h.lat);
+    const rs = walkStop?.(h.lon, h.lat);
+    if (rs?.metres != null) routed.homes += 1; else routed.straight += 1;
+    const bus = rb?.metres ?? nb.d * DETOUR;
+    const rail = rr?.metres ?? nr.d * DETOUR;
+    const hawk = (rh?.metres ?? toHawker(h.lon, h.lat).d * DETOUR) / WALK_M_PER_MIN;
+    let shelter = null;
+    if (rs?.metres > 0) {
+      // Along the route as mapped, plus the leg from the home to the network (void deck, linkway).
+      const leg = rs.snapMetres > 0 ? shelterOf(h, [coords[rs.node * 2], coords[rs.node * 2 + 1]], rs.snapMetres) * rs.snapMetres : 0;
+      shelter = Math.min(1, (rs.coveredMetres + leg) / rs.metres);
+    } else if (covered) {
+      const stop = nb.d <= nr.d ? nb : nr;
+      shelter = stop.p ? shelterOf(h, stop.p, stop.d) : null;
+    }
+    const am = Object.fromEntries(Object.entries(amenityWalk).map(([k, f]) => [k, f(h.lon, h.lat)]));
     for (const k of [h.area, '*']) {
       const a = get(k);
+      if (am.park != null && am.park <= PARK_WALK_M) a.park += h.people;
+      for (const t of ['clinic', 'grocery', 'school']) if (am[t] != null) a[t].push([am[t] / WALK_M_PER_MIN, h.people]);
       a.people += h.people;
       if (bus <= BUS_WALK_M) a.bus += h.people;
       if (rail <= RAIL_WALK_M) a.rail += h.people;
@@ -289,7 +324,11 @@ export function buildHomes({ areas, subzonesGeo, landUseGeo, hdbGeo, population,
     busAccess: (a.bus / a.people) * 100,
     railAccess: (a.rail / a.people) * 100,
     walkMinutes: weightedMedian(a.walks),
-    shelter: covered ? (a.shelter / a.people) * 100 : null,
+    shelter: covered || walkNet ? (a.shelter / a.people) * 100 : null,
+    parkAccess: amenityWalk.park ? (a.park / a.people) * 100 : null,
+    clinicWalk: a.clinic.length ? weightedMedian(a.clinic) : null,
+    groceryWalk: a.grocery.length ? weightedMedian(a.grocery) : null,
+    schoolWalk: a.school.length ? weightedMedian(a.school) : null,
   } : null);
 
   return {
@@ -297,6 +336,7 @@ export function buildHomes({ areas, subzonesGeo, landUseGeo, hdbGeo, population,
     areas: Object.fromEntries(areas.map((a) => [a.name, summarise(acc.get(a.name))])),
     stats: {
       parcels: parcels.length, hdbBlocks: blocks.length, homes: homes.length, coveredWays: coveredWays?.length ?? 0,
+      routedHomes: routed.homes, straightLineHomes: routed.straight, walkNetworkBuiltAt: walkNet?.builtAt ?? null,
       placedOnAnyResidential: Math.round(fallback.anyResidential), placedAtSubzoneCentre: Math.round(fallback.subzoneCentre),
     },
   };

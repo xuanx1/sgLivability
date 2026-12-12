@@ -2,10 +2,11 @@ import { bandLabel } from '../../shared/model.js';
 import { TINT_BG, truncate } from '../lib/format.js';
 import { PillarTip } from './ui.jsx';
 
-export default function PillarCard({ pillar, onOpen }) {
-  const top = [...pillar.metrics].sort((a, b) => b.weight - a.weight).slice(0, 3);
+export default function PillarCard({ pillar, onOpen, className = '' }) {
+  // Every metric of the pillar, heaviest first.
+  const metrics = [...pillar.metrics].sort((a, b) => b.weight - a.weight);
   return (
-    <div className="group flex h-full min-h-0 min-w-0 flex-col overflow-hidden border border-rule p-4 transition-colors hover:border-ink/25">
+    <div className={`group flex h-full min-h-0 min-w-0 flex-col overflow-hidden border border-rule p-4 transition-colors hover:border-ink/25 ${className}`}>
       <div className="flex shrink-0 items-center justify-between">
         <PillarTip pillar={pillar} side="top">
           <span className="eyebrow cursor-help border-b border-dotted border-ink/25 pb-px outline-none" tabIndex={0}>
@@ -22,12 +23,9 @@ export default function PillarCard({ pillar, onOpen }) {
       <div className="mt-1.5 h-[2px] w-full shrink-0 bg-rule">
         <div className={`h-full transition-[width] duration-700 ${TINT_BG[pillar.tint]}`} style={{ width: `${pillar.score ?? 0}%` }} />
       </div>
-      <div className="mt-2 min-h-0 flex-1 overflow-hidden">
-        {top.map((m, i) => (
-          <div
-            key={m.id}
-            className={`flex items-baseline justify-between gap-3 border-b border-rule/50 py-1 ${i === 2 ? '[@media(max-height:760px)]:hidden' : i === 1 ? '[@media(max-height:700px)]:hidden' : ''}`}
-          >
+      <div className="mt-2 min-h-0 flex-1 overflow-y-auto scroll-thin">
+        {metrics.map((m) => (
+          <div key={m.id} className="flex items-baseline justify-between gap-3 border-b border-rule/50 py-[3px]">
             <span className="truncate text-[11.5px] text-ink-soft">{truncate(m.name, 30)}</span>
             <span className="numeral shrink-0 text-[12.5px] text-ink">{m.raw == null ? '—' : m.format(m.raw)}</span>
           </div>

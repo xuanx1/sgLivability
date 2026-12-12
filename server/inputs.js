@@ -15,7 +15,7 @@ import OpeningHours from 'opening_hours';
 import { getJSON } from './feeds.js';
 import { haversine, locate, median, svy21ToWGS84 } from './geo.js';
 import { readCacheOrSeed, SEED_DIR } from './seed.js';
-import { getOsmLayer, overpass } from './osm.js';
+import { getOsmLayer, osmElements } from './osm.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
 const CACHE_DIR = path.join(DATA_DIR, 'cache');
@@ -35,6 +35,7 @@ export const SOURCES = {
   carparks: 'd_23f946fa557947f93a8043bbef41dd09', // HDB car park information: car park number and position (SVY21)
   hotelStats: 'd_8e62605f0c1c948702b6ea0fe45242d3', // Hotel statistics, monthly (occupancy rate), Department of Statistics
   hotels: 'd_654e22f14e5bb817423f0e0c9ac4f632', // Hotels Licensing Board register: every licensed hotel, its rooms and position
+  hawkerCentres: 'd_bda4baa634dd1cc7a6c7cad5f19e2d68', // NEA hawker centres: stalls, position, cleaning and works closures
 };
 
 // HDB towns that do not share a name with their planning area.
@@ -589,8 +590,10 @@ export async function housingAsOf(asOf = new Date(), stat = null) {
 // ---------- Opening hours (OpenStreetMap) ----------
 const HOURS_TTL = 7 * 24 * 60 * 60 * 1000;
 const SLOTS = 96; // quarter hours
-const FOOD_QUERY = '[out:json][timeout:120];area["ISO3166-1"="SG"][admin_level=2]->.sg;'
-  + 'nwr["amenity"~"^(restaurant|fast_food|cafe|food_court)$"]["opening_hours"](area.sg);out center tags;';
+// Every place to eat or drink that OpenStreetMap gives opening hours for (the 'food' selector in
+// osmfile.js; this QL is its Overpass fallback).
+export const FOOD_QUERY = '[out:json][timeout:180];area["ISO3166-1"="SG"][admin_level=2]->.sg;'
+  + 'nwr["amenity"~"^(restaurant|fast_food|cafe|food_court|bar|pub|ice_cream|biergarten)$"]["opening_hours"](area.sg);out center tags;';
 
 // Public- and school-holiday rules are dropped: the library has no Singapore calendar, and the
 // index does not apply holiday hours.
@@ -613,11 +616,18 @@ function weekOf(value) {
   return week;
 }
 
-async function buildHours(stat) {
-  const places = await overpass(FOOD_QUERY);
+async function buildHours(stat, google) {
+  const places = await osmElements('food', FOOD_QUERY);
   const sum = (n) => ({ open: new Float64Array(7 * SLOTS), n });
   const city = sum(0);
   const byArea = {};
+  // Google Maps' weekly hours for the places OpenStreetMap does not have (scripts/gmaps-hours.js),
+  // as open counts by quarter hour of the week.
+  const add = (to, g) => { to.n += g.n; for (let i = 0; i < to.open.length; i += 1) to.open[i] += g.open[i] || 0; };
+  if (google?.city?.n) {
+    add(city, google.city);
+    for (const [name, g] of Object.entries(google.areas || {})) add(byArea[name] ||= sum(0), g);
+  }
   let unreadable = 0;
   for (const p of places) {
     const week = weekOf(p.tags.opening_hours);
@@ -637,6 +647,9 @@ async function buildHours(stat) {
   const shares = (s) => Array.from({ length: 7 }, (_, d) => Array.from({ length: SLOTS }, (_, k) => Math.round((s.open[d * SLOTS + k] / s.n) * 1000) / 10));
   return {
     builtAt: new Date().toISOString(),
+    query: FOOD_QUERY,
+    google: google?.updatedAt ?? null,
+    googlePlaces: google?.city?.n ?? 0,
     places: city.n,
     unreadable,
     city: shares(city),
@@ -649,11 +662,12 @@ export function getHours(stat) {
   if (!hoursPromise) {
     hoursPromise = (async () => {
       const cached = await readCache('hours.json');
-      if (cached && Date.now() - new Date(cached.builtAt).getTime() < HOURS_TTL) return cached;
+      const google = await readCacheOrSeed('gmaps-hours.json');
+      if (cached?.query === FOOD_QUERY && cached.google === (google?.updatedAt ?? null) && Date.now() - new Date(cached.builtAt).getTime() < HOURS_TTL) return cached;
       try {
-        const built = await buildHours(stat);
+        const built = await buildHours(stat, google);
         await writeCache('hours.json', built);
-        console.log(`[inputs] opening hours ready: ${built.places} food places (${built.unreadable} unreadable)`);
+        console.log(`[inputs] opening hours ready: ${built.places} food places, ${built.googlePlaces} of them from Google Maps (${built.unreadable} unreadable)`);
         return built;
       } catch (err) {
         console.warn(`[inputs] opening hours refresh failed: ${err.message}`);
@@ -769,10 +783,61 @@ async function visitorsAsOf(stat, asOf) {
   };
 }
 
+// ---------- Hawker centres: every stall, and the days each centre is closed ----------
+// NEA's register of all government hawker centres: cooked-food and market stalls, position, and the
+// dates each centre closes for its quarterly cleaning or for repairs and works.
+const HAWKERS_TTL = 24 * 60 * 60 * 1000;
+let hawkersPromise = null;
+const dmy = (s) => {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s || '').trim());
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+};
+export function getHawkerCentres(stat) {
+  if (!hawkersPromise) {
+    hawkersPromise = (async () => {
+      const cached = await readCache('hawker-centres.json');
+      if (cached && Date.now() - new Date(cached.builtAt).getTime() < HAWKERS_TTL) return cached;
+      try {
+        const centres = [];
+        for (const r of await datastore(SOURCES.hawkerCentres)) {
+          const lat = Number(r.latitude_hc);
+          const lon = Number(r.longitude_hc);
+          if (!/^existing/i.test(r.status || '') || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          const closed = [];
+          for (const q of ['q1', 'q2', 'q3', 'q4']) {
+            const a = dmy(r[`${q}_cleaningstartdate`]);
+            const b = dmy(r[`${q}_cleaningenddate`]);
+            if (a && b) closed.push([a, b, 'cleaning']);
+          }
+          const wa = dmy(r.other_works_startdate);
+          const wb = dmy(r.other_works_enddate);
+          if (wa && wb) closed.push([wa, wb, String(r.remarks_other_works || 'works').slice(0, 60)]);
+          const ai = locate(stat.areas, lon, lat);
+          centres.push({
+            name: r.name, lon, lat, area: ai >= 0 ? stat.areas[ai].name : null,
+            food: Number(r.no_of_food_stalls) || 0, market: Number(r.no_of_market_stalls) || 0, closed,
+          });
+        }
+        if (!centres.length) throw new Error('no hawker centres');
+        const built = { builtAt: new Date().toISOString(), centres };
+        await writeCache('hawker-centres.json', built);
+        console.log(`[inputs] ${centres.length} hawker centres, ${centres.reduce((t, c) => t + c.food, 0)} cooked-food stalls`);
+        return built;
+      } catch (err) {
+        console.warn(`[inputs] hawker centre register refresh failed: ${err.message}`);
+        return cached ?? null;
+      }
+    })();
+    setTimeout(() => { hawkersPromise = null; }, 6 * 60 * 60 * 1000).unref?.();
+  }
+  return hawkersPromise;
+}
+
 /** Everything compute.js needs beyond the live feeds and the structural register, as of `asOf`. */
 export async function getInputs(stat, asOf = new Date()) {
-  const [series, housing, hours, carparks, visitors] = await Promise.all([
+  const [series, housing, hours, carparks, visitors, hawkers] = await Promise.all([
     getSeries(), housingAsOf(asOf, stat), getHours(stat), getCarparkAreas(stat), visitorsAsOf(stat, asOf).catch(() => null),
+    getHawkerCentres(stat),
   ]);
   return {
     population: series.population,
@@ -781,5 +846,10 @@ export async function getInputs(stat, asOf = new Date()) {
     hours,
     carparkAreas: carparks?.areas ?? null, // HDB car park number → planning area
     visitors, // hotel guests: { month, occupancy, total, areas: { NAME: n } }
+    hawkers: hawkers?.centres ?? null, // NEA hawker centres: [{ name, area, food, market, closed: [[from, to, why]] }]
+    // Work-permit holders sleeping in dormitories (server/dormitories.js): { total, areas: { NAME: n } }
+    dormitories: stat.totals?.dormitories
+      ? { total: stat.totals.dormitories.people, areas: Object.fromEntries(stat.areas.map((x) => [x.name, x.dormitoryPeople || 0])) }
+      : null,
   };
 }

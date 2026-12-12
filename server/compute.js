@@ -8,19 +8,27 @@
 //   hours       { city: share[weekday][slot], areas: { NAME: { share } } }   (Monday first, 15-min slots)
 
 import {
-  MIN_COVERAGE, PILLARS, interpolate, sgtMinute, sgtWeekday,
+  ALL_METRICS, MIN_COVERAGE, PILLARS, interpolate, sgtMinute, sgtWeekday,
 } from '../shared/model.js';
 import { haversine, polygonsContain } from './geo.js';
 import { TRAFFIC_CLASSES } from './traffic.js';
+import { alertsByArea } from './flood.js';
 
 // Google's four traffic classes on equal steps, fast to slow: no delays 100, then 67, 33 and 0.
 const CLASS_POINTS = TRAFFIC_CLASSES.map((_, i) => 100 - (100 * i) / (TRAFFIC_CLASSES.length - 1));
 // An area is read only where Google draws at least this many traffic pixels in it (about a kilometre of road).
 export const MIN_TRAFFIC_PIXELS = 300;
 /** Road-length-weighted traffic score from class tallies [fast, moderate, slow, jammed]. */
-function trafficScore(t, min = 1) {
+export function trafficScore(t, min = 1) {
   const total = t ? t.reduce((s, n) => s + n, 0) : 0;
   return total >= min ? t.reduce((s, n, i) => s + n * CLASS_POINTS[i], 0) / total : null;
+}
+const TYPICAL_TO_LIVE = ALL_METRICS.find((m) => m.id === 'traffic')?.typicalToLive ?? null;
+/** The traffic reading: live as read; Google's typical traffic only once mapped onto the live scale. */
+function trafficReading(t, min, typical) {
+  const v = trafficScore(t, min);
+  if (v == null || !typical) return v;
+  return TYPICAL_TO_LIVE ? interpolate(TYPICAL_TO_LIVE, v) : null;
 }
 const classTally = (c) => (c ? TRAFFIC_CLASSES.map((k) => c[k.id] || 0) : null);
 
@@ -43,6 +51,20 @@ function openShare(share, when) {
   return share[day]?.[Math.floor(sgtMinute(when) / 15)] ?? null;
 }
 
+/** Cooked-food stalls in hawker centres, and those in centres open on the day of `when` (NEA closures). */
+function hawkerStalls(centres, when, area = null) {
+  if (!centres) return null;
+  const day = new Date(when.getTime() + 8 * 3600e3).toISOString().slice(0, 10);
+  let all = 0;
+  let open = 0;
+  for (const c of centres) {
+    if (area && c.area !== area) continue;
+    all += c.food;
+    if (!c.closed.some(([a, b]) => day >= a && day <= b)) open += c.food;
+  }
+  return { all, open };
+}
+
 /** Weekday working hours (9 am to 6 pm, Monday to Friday), when workers are counted where they work. */
 export function isWorkingHours(when) {
   const wd = sgtWeekday(when);
@@ -51,17 +73,19 @@ export function isWorkingHours(when) {
 }
 
 /** People present in an area (or the island, name '*') at this moment. */
-// Hotel guests are added to the people present: island-wide at any hour, and in their hotel's area
-// outside working hours (where visitors spend the working day is not published).
+// Hotel guests and dormitory residents are added to the people present: island-wide at any hour,
+// and in their hotel's or dormitory's area outside working hours (where they spend the working day
+// is not published).
 function peopleAt(inputs, name, when) {
   const p = inputs?.people;
   if (!p) return null;
   const v = inputs?.visitors;
+  const d = inputs?.dormitories;
   const day = isWorkingHours(when);
-  if (name === '*') return (day ? p.dayTotal : p.nightTotal) + (v?.total ?? 0);
+  if (name === '*') return (day ? p.dayTotal : p.nightTotal) + (v?.total ?? 0) + (d?.total ?? 0);
   const base = (day ? p.day : p.night)?.[name];
   if (base == null) return null;
-  return base + (day ? 0 : v?.areas?.[name] ?? 0);
+  return base + (day ? 0 : (v?.areas?.[name] ?? 0) + (d?.areas?.[name] ?? 0));
 }
 
 function scoreMetric(metric, raw) {
@@ -85,17 +109,18 @@ function scoreMetric(metric, raw) {
 export function assemble(readings) {
   let num = 0; let den = 0; let coverage = 0;
   const pillars = PILLARS.map((p) => {
-    let pNum = 0; let pDen = 0;
+    let pNum = 0; let pDen = 0; let pCov = 0;
     const metrics = p.metrics.map((m) => {
       const raw = readings[m.id] ?? null;
-      const score = scoreMetric(m, raw);
-      if (score != null) { pNum += m.weight * score; pDen += m.weight; }
+      // A penalty (flash floods) counts only while it is happening, and never towards coverage.
+      const score = m.penalty && raw === 0 ? null : scoreMetric(m, raw);
+      if (score != null) { pNum += m.weight * score; pDen += m.weight; if (!m.penalty) pCov += m.weight; }
       return { id: m.id, raw: typeof raw === 'number' ? round(raw, 3) : raw, score: round(score, 3) };
     });
     const score = pDen ? pNum / pDen : null;
     if (score != null) { num += p.weight * score; den += p.weight; }
-    coverage += p.weight * (pDen / 100);
-    return { id: p.id, score: round(score, 3), liveWeight: pDen, metrics };
+    coverage += p.weight * (pCov / 100);
+    return { id: p.id, score: round(score, 3), liveWeight: pCov, metrics };
   });
   return { overall: den ? num / den : null, coverage: round(coverage, 2), pillars };
 }
@@ -132,13 +157,22 @@ export function cityReadings(feeds, stat, inputs, when = new Date()) {
     temp: mean((feeds.temp?.stations || []).map((s) => s.value)), // shown for reference, not scored
     bus: t.busAccess ?? null,
     shelter: t.shelter ?? null,
+    park: t.parkAccess ?? null,
+    clinicWalk: t.clinicWalk ?? null,
+    clinics: perPresent(t.clinics ?? null),
+    grocery: t.groceryWalk ?? null,
+    school: t.schoolWalk ?? null,
     rail: t.railAccess ?? null,
     taxi: perPresent(feeds.taxis?.count ?? null),
-    traffic: trafficScore(classTally(feeds.traffic?.counts)),
+    traffic: trafficReading(classTally(feeds.traffic?.counts), 1, feeds.traffic?.typical),
+    flood: feeds.floods ? feeds.floods.alerts.length : null,
     carpark: feeds.carparks?.share ?? null,
     ...housingReadings(h, h?.cpi),
-    hawker: perPresent(t.hawkerCentres),
-    licensed: perResidents(h?.licensed ?? null),
+    ...(() => {
+      const st = hawkerStalls(inputs?.hawkers, when);
+      return { hawker: perPresent(st?.all ?? null), hawkerOpen: st?.all ? (st.open / st.all) * 100 : null };
+    })(),
+    licensed: perPresent(h?.licensed ?? null),
     open: openShare(inputs?.hours?.city, when),
     proximity: t.walkMinutes ?? null,
   };
@@ -164,7 +198,7 @@ function nearby(list, lat, lon, radiusM = 5000, minCount = 3) {
  * Per-planning-area readings: weather from the nearest stations; networks, taxis and hawker centres
  * inside the boundary per 100,000 residents of the area; housing from the HDB town of the same name.
  */
-export function areaReadings(area, feeds, inputs, taxiCounts, when = new Date(), trafficByArea = null, carparksByArea = null) {
+export function areaReadings(area, feeds, inputs, taxiCounts, when = new Date(), trafficByArea = null, carparksByArea = null, floodsByArea = null) {
   const { lat, lon } = area.centroid;
   const present = peopleAt(inputs, area.name, when);
   const perPresent = (n) => (n != null && present ? (n / present) * 100000 : null);
@@ -183,12 +217,22 @@ export function areaReadings(area, feeds, inputs, taxiCounts, when = new Date(),
     temp: nearest(feeds.temp?.stations, lat, lon)?.value ?? null,
     bus: area.busAccess ?? null, // from the area's homes; none where no one lives
     shelter: area.shelter ?? null,
+    park: area.parkAccess ?? null,
+    clinicWalk: area.clinicWalk ?? null,
+    clinics: perPresent(area.clinics ?? null),
+    grocery: area.groceryWalk ?? null,
+    school: area.schoolWalk ?? null,
     rail: area.railAccess ?? null,
     taxi: perPresent(taxiCounts ? taxiCounts[area.name] ?? 0 : null),
-    traffic: trafficScore(trafficByArea?.[area.name], MIN_TRAFFIC_PIXELS),
+    traffic: trafficReading(trafficByArea?.[area.name], MIN_TRAFFIC_PIXELS, feeds.traffic?.typical),
+    flood: floodsByArea ? floodsByArea[area.name] ?? 0 : null,
     carpark: carparksByArea?.[area.name] ?? null, // the area's HDB car parks; none where it has none
     ...housingReadings(h?.areas?.[area.name], h?.cpi),
-    hawker: perPresent(area.hawkerCentres),
+    ...(() => {
+      // An area without a hawker centre has none to offer: zero stalls, and no open share to read.
+      const st = hawkerStalls(inputs?.hawkers, when, area.name);
+      return { hawker: perPresent(st ? st.all : null), hawkerOpen: st?.all ? (st.open / st.all) * 100 : null };
+    })(),
     licensed: null, // Published for the whole island only.
     open: openShare(inputs?.hours?.areas?.[area.name]?.share, when),
     proximity: area.walkMinutes ?? null,
@@ -246,10 +290,11 @@ export function computeCity(feeds, stat, inputs, when = new Date()) {
 export function computeAreas(feeds, stat, inputs, when = new Date()) {
   const taxiCounts = countTaxisByArea(stat.areas, feeds.taxis);
   const traffic = trafficByArea(stat.areas, feeds.traffic);
+  const floods = feeds.floods ? alertsByArea(stat.areas, feeds.floods.alerts, polygonsContain) : null;
   const carparks = carparksByArea(feeds.carparks, inputs?.carparkAreas);
   return stat.areas.map((a) => {
     const present = peopleAt(inputs, a.name, when);
-    const idx = assemble(present ? areaReadings(a, feeds, inputs, taxiCounts, when, traffic, carparks) : {});
+    const idx = assemble(present ? areaReadings(a, feeds, inputs, taxiCounts, when, traffic, carparks, floods) : {});
     // Every area with people in it is read; it is scored when enough of the index can be measured.
     const scored = Boolean(present) && idx.overall != null && idx.coverage >= MIN_COVERAGE;
     return {

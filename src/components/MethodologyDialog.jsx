@@ -91,7 +91,7 @@ export default function MethodologyDialog({ index, onClose }) {
   const total = ALL_METRICS.length;
   const timed = ALL_METRICS.filter((m) => isTimeSensitive(m.id)).length;
   const open = index?.readings?.open ?? null;
-  const livePts = PILLARS.reduce((s, p) => s + p.weight * (p.metrics.filter((m) => m.live).reduce((a, m) => a + m.weight, 0) / 100), 0);
+  const livePts = PILLARS.reduce((s, p) => s + p.weight * (p.metrics.filter((m) => m.live && !m.penalty).reduce((a, m) => a + m.weight, 0) / 100), 0);
 
   return (
     <Sheet onClose={onClose}>
@@ -190,7 +190,7 @@ export default function MethodologyDialog({ index, onClose }) {
                       </p>
                     </div>
                     <div className="sm:col-span-2 sm:text-right">
-                      <p className="numeral text-[14px] text-ink">{m.weight}%</p>
+                      <p className="numeral text-[14px] text-ink">{m.penalty ? 'Penalty' : `${m.weight}%`}</p>
                     </div>
                     <div className="sm:col-span-5">
                       <p className="text-[11.5px] leading-[1.65] text-ink-soft">{m.normalisation}</p>
@@ -238,6 +238,11 @@ export default function MethodologyDialog({ index, onClose }) {
               <li>URA — Master Plan 2019 planning area and subzone boundaries, and the Master Plan 2025 land-use layer; HDB — building footprints. Together with the General Household Survey 2025 they place residents on their homes, from which walks are measured. An area is scored when at least {MIN_COVERAGE}% of the index can be measured there.</li>
               <li>Department of Statistics — General Household Survey 2025 employed residents by planning area of residence and of workplace, for the people present in working hours.</li>
               <li>Department of Statistics — hotel occupancy rate, monthly; Hotels Licensing Board — register of licensed hotels with their rooms, for hotel guests among the people present. HDB — car park information, to place each car park of the live feed in its planning area.</li>
+              <li>Ministry of Manpower — list of licensed migrant-worker dormitories, placed by postcode with OpenStreetMap Nominatim (ODbL); their beds by licence class and occupancy (MOM, as reported by Knight Frank Research, H1 2026), shared among them by the floor area of their land parcels: an estimate, for the work-permit holders among the people present.</li>
+              <li>National Parks Board — parks, nature reserves and park connectors; Ministry of Health — CHAS clinics and Public Health Preparedness Clinics; NEA — licensed supermarkets; Ministry of Education — primary and mixed-level schools; OpenStreetMap — parks, clinics, supermarkets and marketplaces it adds; for the everyday walks and clinics per person.</li>
+              <li>OpenStreetMap — the path network (footways, linkways, steps, corridors and roads), over which every walk from home is routed, and the covered ways along it.</li>
+              <li>PUB — flash-flood alerts, for the flood penalty. Google Maps — weekly opening hours of food places, read from its search results, and its typical traffic by hour of the week.</li>
+              <li>National Environment Agency — every hawker centre's cooked-food stalls and its published cleaning and works closures, for hawker stalls against people present and the share open today.</li>
             </ul>
             <p className="mt-3 text-[10.5px] leading-[1.7] text-ink-faint">An independent editorial exercise, not an official government measure. Government data via data.gov.sg.</p>
           </div>

@@ -10,7 +10,7 @@ export function Sheet({ onClose, maxWidth = 1000, children }) {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/40 animate-fade-in" />
         <DialogPrimitive.Content
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100vw-1.25rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-rule bg-paper shadow-2xl outline-none animate-dialog-in"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100vw-1.25rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto scroll-thin border border-rule bg-paper shadow-2xl outline-none animate-dialog-in"
           style={{ maxWidth }}
           aria-describedby={undefined}
         >

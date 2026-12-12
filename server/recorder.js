@@ -7,7 +7,10 @@ import { sgtDate, sgtMinute } from '../shared/model.js';
 import { fetchAllFeeds } from './feeds.js';
 import { DATA_DIR, getStatic } from './static-data.js';
 import { getInputs } from './inputs.js';
-import { computeAreas, computeCity } from './compute.js';
+import {
+  MIN_TRAFFIC_PIXELS, computeAreas, computeCity, trafficByArea, trafficScore,
+} from './compute.js';
+import { TRAFFIC_CLASSES, fetchTraffic } from './traffic.js';
 import {
   addSnapshot, areaScores, getSnapshot, patchSnapshot, readSnapshots, toSnapshot,
 } from './store.js';
@@ -31,10 +34,13 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 /** One reading of every feed, scored for the city (areas computed on demand). */
 export async function takeReading(now = new Date()) {
   const [feeds, stat] = await Promise.all([fetchAllFeeds(), getStatic()]);
+  // Google's typical traffic for this hour too, kept beside the live read: the pairs set how a
+  // re-scored past day's typical traffic maps onto the live scale (scripts/calibrate.js).
+  const typicalTraffic = feeds.traffic ? await fetchTraffic({ typicalAt: now }).catch(() => null) : null;
   const inputs = await getInputs(stat, now);
   const city = computeCity(feeds, stat, inputs, now);
   let areas = null;
-  return { now, feeds, stat, inputs, city, areas: () => (areas ??= computeAreas(feeds, stat, inputs, now)) };
+  return { now, feeds, typicalTraffic, stat, inputs, city, areas: () => (areas ??= computeAreas(feeds, stat, inputs, now)) };
 }
 
 /** Store today's snapshot if it is past 13:00 SGT and the day is not yet held. */
@@ -75,6 +81,17 @@ export async function logReading(reading, minGapMs = 25 * 60_000) {
       at: traffic.at, counts: traffic.counts,
       areas: Object.fromEntries(reading.areas()
         .map((a) => [a.name, a.index.pillars.flatMap((p) => p.metrics).find((m) => m.id === 'traffic')?.raw ?? null])
+        .filter(([, v]) => v != null)),
+    };
+  }
+  const typical = reading.typicalTraffic;
+  if (traffic && typical) {
+    const byArea = trafficByArea(reading.stat.areas, typical) || {};
+    entry.trafficTypical = {
+      counts: typical.counts,
+      city: r2(trafficScore(TRAFFIC_CLASSES.map((k) => typical.counts[k.id] || 0))),
+      areas: Object.fromEntries(Object.entries(byArea)
+        .map(([name, t]) => [name, r2(trafficScore(t, MIN_TRAFFIC_PIXELS))])
         .filter(([, v]) => v != null)),
     };
   }

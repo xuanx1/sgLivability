@@ -15,6 +15,7 @@ export default {
         mobility: c('mobility'),
         housing: c('housing'),
         cuisine: c('cuisine'),
+        everyday: c('everyday'),
       },
       fontFamily: {
         display: ['"Instrument Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],

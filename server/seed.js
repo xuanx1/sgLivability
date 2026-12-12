@@ -28,7 +28,7 @@ export async function readCacheOrSeed(name) {
 const FIRST_MONTH = '2025-08';
 const FIRST_QUARTER = '2026-Q3';
 export function seedable(name) {
-  if (['static.json', 'series.json', 'hours.json', 'osm-covered.json', 'osm-residential.json', 'carparks.json', 'hotels.json'].includes(name)) return true;
+  if (['static.json', 'series.json', 'hours.json', 'osm-covered.json', 'osm-residential.json', 'carparks.json', 'hotels.json', 'hawker-centres.json', 'dormitories.json', 'gmaps-hours.json', 'amenities.json'].includes(name)) return true;
   let m = /^hdb-resale-(\d{4}-\d{2})\.json$/.exec(name);
   if (m) return m[1] >= FIRST_MONTH;
   m = /^ura-rentals-(\d{4}-Q\d)\.json$/.exec(name);

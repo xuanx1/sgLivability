@@ -19,7 +19,7 @@ function MetricRow({ metric, pillarWeight, pillarLiveWeight, tint }) {
         <span className="flex-1">
           <span className="block text-[15px] leading-snug text-ink">{metric.name}</span>
           <span className="mt-1 block font-mono text-[10px] uppercase tracking-[0.13em] text-ink-faint">
-            {metric.weight}% of pillar{missing ? ' · awaiting series' : ''}
+            {metric.penalty ? 'penalty, only while it happens' : `${metric.weight}% of pillar`}{missing ? ' · awaiting series' : ''}
           </span>
         </span>
         <span className="hidden w-24 shrink-0 pt-2 sm:block">
@@ -52,7 +52,7 @@ function MetricRow({ metric, pillarWeight, pillarLiveWeight, tint }) {
             <div>
               <p className="eyebrow">Weight &amp; effect</p>
               <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">
-                {metric.weight}% of this pillar, which carries {pillarWeight}% of the index.
+                {metric.penalty ? `A penalty: it counts only while a flood is reported, at ${metric.weight}% against the pillar's other measures, which carry ${pillarWeight}% of the index.` : `${metric.weight}% of this pillar, which carries ${pillarWeight}% of the index.`}
               </p>
               <p className="mt-2 font-mono text-[11px] tracking-[0.04em] text-ink">
                 {pts == null ? "Excluded from today's score" : `${pts.toFixed(1)} pts of the headline number`}

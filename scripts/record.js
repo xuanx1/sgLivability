@@ -40,10 +40,10 @@ async function main() {
   await write('history.json', { snapshots: await readSnapshots() });
   await write('areas.json', areasView(reading));
   // Everything the browser needs besides the live feeds.
-  const { population, people, housing, hours, carparkAreas, visitors } = reading.inputs;
+  const { population, people, housing, hours, carparkAreas, visitors, hawkers, dormitories } = reading.inputs;
   await write('base.json', {
     builtAt: new Date().toISOString(), totals: reading.stat.totals,
-    inputs: { population, people, housing, carparkAreas, visitors, hours: hours ? { builtAt: hours.builtAt, places: hours.places, city: hours.city } : null },
+    inputs: { population, people, housing, carparkAreas, visitors, hawkers, dormitories, hours: hours ? { builtAt: hours.builtAt, places: hours.places, city: hours.city } : null },
   });
   await write('base-areas.json', { viewBox: reading.stat.viewBox, areas: reading.stat.areas, hours: hours?.areas ?? null });
 

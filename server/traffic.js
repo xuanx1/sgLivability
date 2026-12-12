@@ -25,8 +25,16 @@ export const TRAFFIC_CLASSES = [
 ];
 const MAX_DIST2 = 40 * 40; // a pixel further than this from every class colour is not counted
 
-// Traffic only: every map element hidden (s.t:0 is all features), traffic overlaid.
-const tileURL = (x, y, z, n) => `https://mt${n % 4}.google.com/vt?lyrs=h,traffic&apistyle=s.t%3A0%7Cp.v%3Aoff&x=${x}&y=${y}&z=${z}`;
+// Traffic only: every map element hidden (s.t:0 is all features), traffic overlaid. With
+// `week` (seconds since Sunday 00:00 Singapore time) Google draws its typical traffic for that hour of
+// the week instead of the live layer: the same four colours, from its history of past weeks.
+const tileURL = (x, y, z, n, week = null) => `https://mt${n % 4}.google.com/vt?lyrs=h,traffic${week == null ? '' : `%7Cseconds_into_week:${week}`}&apistyle=s.t%3A0%7Cp.v%3Aoff&x=${x}&y=${y}&z=${z}`;
+
+/** Seconds since Sunday 00:00 in Singapore at a moment, rounded down to the hour. */
+export function secondsIntoWeek(when) {
+  const d = new Date(when.getTime() + 8 * 3600e3);
+  return d.getUTCDay() * 86400 + d.getUTCHours() * 3600;
+}
 
 const lon2x = (lon, z) => ((lon + 180) / 360) * 2 ** z;
 const lat2y = (lat, z) => ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** z;
@@ -87,10 +95,12 @@ async function decodeBrowser(buf) {
 }
 
 /**
- * Read the whole island's traffic now. Returns { at, zoom, tiles, failed, counts, blocks }, where
- * counts are road pixels by class island-wide and blocks the placed tallies; null if too few tiles load.
+ * Read the whole island's traffic now, or with `typicalAt` Google's typical traffic for that hour of
+ * the week. Returns { at, zoom, tiles, failed, counts, blocks, typical }, where counts are road pixels
+ * by class island-wide and blocks the placed tallies; null if too few tiles load.
  */
-export async function fetchTraffic({ concurrency = 8, timeout = 15000 } = {}) {
+export async function fetchTraffic({ concurrency = 8, timeout = 15000, typicalAt = null } = {}) {
+  const week = typicalAt ? secondsIntoWeek(typicalAt) : null;
   const decode = typeof window === 'undefined' ? decodeNode : decodeBrowser;
   const tiles = trafficTiles();
   const blocks = [];
@@ -102,7 +112,7 @@ export async function fetchTraffic({ concurrency = 8, timeout = 15000 } = {}) {
       next += 1;
       const [x, y] = tiles[n];
       try {
-        const res = await fetch(tileURL(x, y, TRAFFIC_ZOOM, n), { signal: AbortSignal.timeout(timeout) });
+        const res = await fetch(tileURL(x, y, TRAFFIC_ZOOM, n, week), { signal: AbortSignal.timeout(timeout) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = await res.arrayBuffer();
         if (buf.byteLength < 100) continue; // an empty tile: no roads drawn
@@ -116,7 +126,7 @@ export async function fetchTraffic({ concurrency = 8, timeout = 15000 } = {}) {
   if (failed > tiles.length * 0.1) return null; // a partial island would skew the shares
   const counts = { fast: 0, moderate: 0, slow: 0, jammed: 0 };
   for (const b of blocks) TRAFFIC_CLASSES.forEach((c, i) => { counts[c.id] += b[2 + i]; });
-  return { at: new Date().toISOString(), zoom: TRAFFIC_ZOOM, tiles: tiles.length, failed, counts, blocks };
+  return { at: (typicalAt ?? new Date()).toISOString(), zoom: TRAFFIC_ZOOM, tiles: tiles.length, failed, counts, blocks, typical: week != null };
 }
 
 /** Share (%) of road drawn without delays, from class counts. */

@@ -36,7 +36,7 @@ concurrency:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # a re-score reads every day of the record again
+    timeout-minutes: 90 # a re-score reads every day of the record again
     permissions:
       contents: write # commit the record back to this repository
     steps:
@@ -50,7 +50,9 @@ jobs:
       - run: npm ci
 
       # Structural datasets (boundaries, registers, resale, rents, opening hours) are re-downloaded
-      # only when their own TTL expires; between runs they live in the Actions cache.
+      # only when their own TTL expires; between runs they live in the Actions cache. That includes
+      # the weekly OpenStreetMap extract (singapore.osm.pbf, about 40 MB) every OpenStreetMap layer
+      # is read from, so Overpass is needed only when BBBike cannot be reached.
       - uses: actions/cache@v4
         with:
           path: data/cache
@@ -59,6 +61,13 @@ jobs:
 
       - name: Build the static site
         run: npm run build:static
+
+      # MOM's list of migrant-worker dormitories, placed by postcode (OpenStreetMap Nominatim, one
+      # lookup a second). It returns at once unless the copy is a month old, and then looks up only
+      # new addresses. A failure keeps the last copy.
+      - name: Refresh the dormitory list
+        run: node scripts/dormitories.js
+        continue-on-error: true
 
       - name: Re-score the record
         if: ${{ inputs.rescore }}

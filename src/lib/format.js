@@ -66,6 +66,6 @@ export function metricPoints(metric, pillarWeight, pillarLiveWeight) {
   return (pillarLiveWeight ? metric.weight / pillarLiveWeight : 0) * (pillarWeight / 100) * metric.score;
 }
 
-export const TINT_BG = { air: 'bg-air', mobility: 'bg-mobility', housing: 'bg-housing', cuisine: 'bg-cuisine' };
-export const TINT_HEX = { air: '#577d8f', mobility: '#5f7357', housing: '#9a7153', cuisine: '#8b5960' };
+export const TINT_BG = { air: 'bg-air', mobility: 'bg-mobility', housing: 'bg-housing', cuisine: 'bg-cuisine', everyday: 'bg-everyday' };
+export const TINT_HEX = { air: '#577d8f', mobility: '#5f7357', housing: '#9a7153', cuisine: '#8b5960', everyday: '#72628d' };
 export const BRAND_HEX = '#b0472f';
