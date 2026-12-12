@@ -3,16 +3,22 @@
 // Keyless access is rate-limited, so every response is cached in memory.
 // Runs on the server and, on the static site, in the browser (the feeds allow any origin).
 
+// In the browser a slow feed should drop out (the model shares its weight among the rest) rather
+// than hold up the whole reading, so requests are shorter there and not retried.
+const IN_BROWSER = typeof window !== 'undefined';
+const DEFAULTS = IN_BROWSER ? { timeout: 6000, retries: 0 } : { timeout: 20000, retries: 2 };
+
 const V1 = 'https://api.data.gov.sg/v1';
 const V2 = 'https://api-open.data.gov.sg/v2/real-time/api';
 // Browsers set their own User-Agent; sending one would only trigger a CORS preflight.
-const UA = typeof window === 'undefined'
+const UA = !IN_BROWSER
   ? { 'User-Agent': 'livability-index/1.0', Accept: 'application/json' }
   : { Accept: 'application/json' };
 
 const cache = new Map();
+const inflight = new Map(); // one request per key at a time: concurrent callers share it
 
-export async function getJSON(url, { timeout = 20000, retries = 2 } = {}) {
+export async function getJSON(url, { timeout = DEFAULTS.timeout, retries = DEFAULTS.retries } = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
@@ -42,14 +48,21 @@ export async function getJSON(url, { timeout = 20000, retries = 2 } = {}) {
 async function cached(key, ttlMs, fn) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.value;
-  try {
-    const value = await fn();
-    cache.set(key, { at: Date.now(), value });
-    return value;
-  } catch (err) {
-    if (hit) return hit.value; // serve stale rather than nothing
-    throw err;
-  }
+  if (inflight.has(key)) return inflight.get(key);
+  const pending = (async () => {
+    try {
+      const value = await fn();
+      cache.set(key, { at: Date.now(), value });
+      return value;
+    } catch (err) {
+      if (hit) return hit.value; // serve stale rather than nothing
+      throw err;
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+  inflight.set(key, pending);
+  return pending;
 }
 
 const isEmpty = (d) => !d || (typeof d === 'object' && Object.keys(d).length === 0);

@@ -1,13 +1,28 @@
-// Static site only: the live city reading computed in the visitor's browser, so the page shows "now"
-// whenever it is opened instead of the last scheduled run. Same feeds, same model, same code as the
-// server (server/feeds.js, server/compute.js). The slow-moving inputs (bus, rail and hawker totals,
-// walk time, resale momentum) come from base.json, published by each recorder run.
+// Static site only: the live city and planning-area readings computed in the visitor's browser, so
+// the page shows "now" whenever it is opened instead of the last scheduled run. Same feeds, same model,
+// same code as the server (server/feeds.js, server/compute.js). The slow-moving inputs (bus, rail and
+// hawker counts, walk times, resale momentum, area boundaries) come from base.json and base-areas.json,
+// published by each recorder run. The feed reads are shared: the area map reuses the city's.
 //
 // Nothing is recorded here: the record is still kept by the scheduled recorder.
 
 import { fetchAllFeeds } from '../../server/feeds.js';
-import { computeCity } from '../../server/compute.js';
+import { computeAreas, computeCity } from '../../server/compute.js';
 import { sgtDate } from '../../shared/model.js';
+
+// The live feeds, and the reading each one shows up as in the city readings.
+const FEEDS = { psi: 'psi', pm25: 'pm25', temp: 'heat', wbgt: 'wbgt', rain: 'rain', forecast: 'forecast', taxis: 'taxi', carparks: 'carpark' };
+const missingFeeds = (feeds) => Object.keys(FEEDS).filter((f) => feeds[f] == null);
+
+/**
+ * Quality gate: true when the browser could not read a feed that the recorder's last reading
+ * (live.json) did have. A reading built from fewer sources must not replace a complete one.
+ */
+export function lacksRecordedFeeds(missing, recorded) {
+  const r = recorded?.readings;
+  if (!r) return false;
+  return missing.some((f) => r[FEEDS[f]] != null);
+}
 
 const sgtISO = (d) => `${new Date(d.getTime() + 8 * 3600e3).toISOString().slice(0, 19)}+08:00`;
 const dayBefore = (date) => {
@@ -33,5 +48,16 @@ export async function computeLiveInBrowser(base, snapshots) {
     stored: snapshots.some((s) => s.date === today),
     storeError: null,
     inBrowser: true,
+    missing: missingFeeds(feeds),
   };
+}
+
+/** The /api/areas shape, computed now for all 55 planning areas. Throws if no feed could be read. */
+export async function computeAreasInBrowser(base, baseAreas) {
+  if (!baseAreas?.areas?.length) throw new Error('base-areas.json not available');
+  const now = new Date();
+  const feeds = await fetchAllFeeds();
+  const areas = computeAreas(feeds, { areas: baseAreas.areas }, base?.resale ?? null, now);
+  if (!areas.some((a) => a.index.overall != null)) throw new Error('No usable area reading.');
+  return { viewBox: baseAreas.viewBox, computedAt: sgtISO(now), areas, inBrowser: true, missing: missingFeeds(feeds) };
 }

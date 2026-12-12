@@ -12,14 +12,32 @@ import { Sparkline } from './components/ui.jsx';
 // The chart library is only needed once the record is opened.
 const RecordDialog = lazy(() => import('./components/RecordDialog.jsx'));
 
-// Static mode (GitHub Pages): the city reading is computed in the browser from the live feeds; the
-// scheduled recorder publishes the record, the area map and the fallback reading next to the page.
+// Static mode (GitHub Pages): the city and area readings are computed in the browser from the live
+// feeds; the scheduled recorder publishes the record and the fallback readings next to the page.
 const STATIC = import.meta.env.VITE_STATIC === '1';
 const URLS = STATIC
-  ? { live: 'data/live.json', history: 'data/history.json', areas: 'data/areas.json', base: 'data/base.json' }
+  ? {
+    live: 'data/live.json', history: 'data/history.json', areas: 'data/areas.json',
+    base: 'data/base.json', baseAreas: 'data/base-areas.json',
+  }
   : { live: '/api/live', history: '/api/history', areas: '/api/areas' };
 const REFRESH_MS = (STATIC ? 5 : 2) * 60 * 1000;
-const BROWSER_TIMEOUT_MS = 15000;
+const BROWSER_TIMEOUT_MS = 20000; // above the worst case of the feed reads (3 groups × 6 s)
+const withTimeout = (p) => Promise.race([
+  p, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), BROWSER_TIMEOUT_MS)),
+]);
+let baseAreasP = null; // the area boundaries change only when the recorder rebuilds them: read once
+
+// After falling back to the recorder's reading, try the browser again in a minute, not five.
+const RETRY_MS = 60 * 1000;
+const retryTimers = {};
+function retrySoon(key, ref) {
+  if (retryTimers[key]) return;
+  retryTimers[key] = setTimeout(() => {
+    retryTimers[key] = null;
+    ref.current?.(true);
+  }, RETRY_MS);
+}
 
 async function getJSON(url) {
   const res = await fetch(url, STATIC ? { cache: 'no-cache' } : undefined);
@@ -40,6 +58,8 @@ export default function App() {
   const [pinned, setPinned] = useState(null);
   const [hovered, setHovered] = useState(null);
   const areasAt = useRef(0);
+  const loadLiveRef = useRef(null);
+  const loadAreasRef = useRef(null);
 
   const loadLive = useCallback(async () => {
     try {
@@ -52,20 +72,26 @@ export default function App() {
       }
       // Static site: compute the reading now, in the browser. The recorder's last reading
       // (live.json) is only the fallback, for when the feeds cannot be reached from here.
-      const snapshots = (await getJSON(URLS.history)).snapshots ?? [];
+      const [snapshots, recorded] = await Promise.all([
+        getJSON(URLS.history).then((h) => h.snapshots ?? []),
+        getJSON(URLS.live).catch(() => null),
+      ]);
       let l = null;
       try {
-        const [{ computeLiveInBrowser }, base] = await Promise.all([import('./lib/browserLive.js'), getJSON(URLS.base)]);
-        l = await Promise.race([
-          computeLiveInBrowser(base, snapshots),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), BROWSER_TIMEOUT_MS)),
-        ]);
+        const [{ computeLiveInBrowser, lacksRecordedFeeds }, base] = await Promise.all([import('./lib/browserLive.js'), getJSON(URLS.base)]);
+        l = await withTimeout(computeLiveInBrowser(base, snapshots));
+        if (recorded && lacksRecordedFeeds(l.missing, recorded)) {
+          console.warn('[live] some feeds could not be read from this browser (', l.missing.join(', '), '); showing the last complete reading');
+          l = null;
+        }
       } catch (err) {
         console.warn('[live] reading in the browser failed, showing the last recorded reading:', err.message);
       }
-      setLive(l ?? (await getJSON(URLS.live)));
+      if (!l && !recorded) throw new Error('no reading');
+      setLive(l ?? recorded);
       setHistory(snapshots);
       setLiveError(null);
+      if (!l) retrySoon('live', loadLiveRef);
     } catch {
       setLiveError('The live feeds could not be read just now. Trying again shortly.');
     }
@@ -76,14 +102,36 @@ export default function App() {
     if (!areaData) setAreasLoading(true);
     setAreasError(null);
     try {
-      setAreaData(await getJSON(URLS.areas));
+      let next = null;
+      if (STATIC) {
+        // Compute all 55 areas now, in the browser; the recorder's areas.json is only the fallback.
+        try {
+          baseAreasP ??= getJSON(URLS.baseAreas).catch((err) => { baseAreasP = null; throw err; });
+          const [{ computeAreasInBrowser }, base, baseAreas] = await Promise.all([
+            import('./lib/browserLive.js'), getJSON(URLS.base), baseAreasP,
+          ]);
+          next = await withTimeout(computeAreasInBrowser(base, baseAreas));
+          const { lacksRecordedFeeds } = await import('./lib/browserLive.js');
+          const recorded = await getJSON(URLS.live).catch(() => null);
+          if (recorded && lacksRecordedFeeds(next.missing, recorded)) {
+            console.warn('[areas] some feeds could not be read from this browser (', next.missing.join(', '), '); showing the last complete map');
+            next = null;
+          }
+        } catch (err) {
+          console.warn('[areas] reading in the browser failed, showing the last recorded map:', err.message);
+        }
+      }
+      setAreaData(next ?? (await getJSON(URLS.areas)));
       areasAt.current = Date.now();
+      if (STATIC && !next) retrySoon('areas', loadAreasRef);
     } catch {
       if (!areaData) setAreasError('The planning-area map could not be built just now. Try again in a moment.');
     } finally {
       setAreasLoading(false);
     }
   }, [areaData, areasLoading]);
+  loadLiveRef.current = loadLive;
+  loadAreasRef.current = loadAreas;
 
   useEffect(() => {
     loadLive();

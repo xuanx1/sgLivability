@@ -5,9 +5,10 @@
 // 1. rebuilds any missing days of the record, and back-fills area scores
 // 2. takes a reading of every live feed
 // 3. appends it to data/readings/YYYY-MM.jsonl, and stores the day's snapshot after 13:00 SGT
-// 4. writes live.json, history.json, areas.json and base.json into outDir (default dist/data) for the
-//    static site. base.json holds the slow-moving inputs (network totals, resale momentum) the page
-//    needs to compute the live city reading in the visitor's browser; live.json is its fallback.
+// 4. writes live.json, history.json, areas.json, base.json and base-areas.json into outDir (default
+//    dist/data) for the static site. base.json and base-areas.json hold the slow-moving inputs (network
+//    totals, walk times, resale momentum, planning-area boundaries) the page needs to compute the live
+//    city and area readings in the visitor's browser; live.json and areas.json are the fallbacks.
 //
 // Exits non-zero if no usable reading could be taken, so a broken run never replaces a good site.
 
@@ -37,7 +38,8 @@ async function main() {
   await write('history.json', { snapshots: await readSnapshots() });
   await write('areas.json', areasView(reading));
   const resale = await getResale().catch(() => null);
-  await write('base.json', { builtAt: new Date().toISOString(), totals: reading.stat.totals, resale: { yoy: resale?.yoy ?? null } });
+  await write('base.json', { builtAt: new Date().toISOString(), totals: reading.stat.totals, resale: resale ? { yoy: resale.yoy, towns: resale.towns } : null });
+  await write('base-areas.json', { viewBox: reading.stat.viewBox, areas: reading.stat.areas });
 
   const c = reading.city;
   console.log(`Reading ${c.overall.toFixed(1)} at ${coveragePct(c)} coverage`
