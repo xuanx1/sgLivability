@@ -1,3 +1,6 @@
+import { NAMESAKE_ELSEWHERE } from '../../shared/model.js';
+import { titleCase } from '../lib/format.js';
+
 const STEPS = [
   { floor: 90, label: '90+', alpha: 0.88 },
   { floor: 85, label: '85–90', alpha: 0.68 },
@@ -37,7 +40,7 @@ function Choropleth({ viewBox, areas, selected, hovered, onHover, onSelect }) {
             <title>
               {a.name}
               {a.index?.notScored
-                ? ` — not scored: too little of the index can be measured here (${Math.round(a.index.coverage)}%)`
+                ? ` — not scored: ${(a.residents ?? 0).toLocaleString('en-US')} residents, ${Math.round(a.index.coverage)}% of the index measurable${NAMESAKE_ELSEWHERE[a.name] ? `; the ${titleCase(a.name)} estate is in ${titleCase(NAMESAKE_ELSEWHERE[a.name])}` : ''}`
                 : s == null ? ' — no reading' : ` — ${s.toFixed(1)}`}
             </title>
           </path>

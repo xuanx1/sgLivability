@@ -322,3 +322,13 @@ export function formatAreaValue(metric, v) {
   if (metric.areaFmt === 'int') return String(Math.round(v));
   return formatValue(metric, v);
 }
+
+// Planning areas whose namesake MRT station, and the housing estate around it, lie in another
+// planning area (LTA station exits placed in URA Master Plan 2019 boundaries). Shown on areas that
+// are not scored, so that "Boon Lay" with 30 residents is not mistaken for the Boon Lay estate.
+export const NAMESAKE_ELSEWHERE = {
+  'BOON LAY': 'JURONG WEST',
+  PIONEER: 'JURONG WEST',
+  'PAYA LEBAR': 'GEYLANG',
+  'MARINA SOUTH': 'STRAITS VIEW',
+};

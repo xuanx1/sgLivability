@@ -1,4 +1,4 @@
-import { MIN_COVERAGE, bandLabel } from '../../shared/model.js';
+import { MIN_COVERAGE, NAMESAKE_ELSEWHERE, bandLabel } from '../../shared/model.js';
 import { TINT_BG, clockLabel, hydrate, titleCase } from '../lib/format.js';
 import { PillarTip, ScoreRule } from './ui.jsx';
 
@@ -95,6 +95,12 @@ export default function AreaPanel({ areaData, loading, error, focus, onOpenPilla
           scored: with few or no homes, the walks from home and the housing measures cannot be read, and the area is shown
           rather than ranked on what little is left.
         </p>
+        {NAMESAKE_ELSEWHERE[focus.name] && (
+          <p className="mt-3 text-[11.5px] leading-[1.65] text-ink-soft">
+            {titleCase(focus.name)} MRT station and the homes around it are in the {titleCase(NAMESAKE_ELSEWHERE[focus.name])} planning area, which is scored with them.
+            This planning area is the land URA's Master Plan gives the name.
+          </p>
+        )}
       </div>
     );
   }
