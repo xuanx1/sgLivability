@@ -24,9 +24,6 @@ export const DATASETS = {
   resale: 'd_8b84c4ee58e3cfc0ece0d773c8ca6abc', // HDB resale flat prices, Jan 2017 onwards
 };
 
-// Singapore total mid-year population (SingStat, June 2025). Override with POPULATION.
-export const POPULATION = Number(process.env.POPULATION) || 6_110_000;
-
 const WALK_M_PER_MIN = 80;
 const DETOUR = 1.3;
 

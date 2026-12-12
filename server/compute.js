@@ -1,10 +1,9 @@
 // Turns raw feeds + structural data into the city index and the planning-area indices.
 
 import {
-  CONGESTION_PROFILE, PILLARS, SERVICE_CLOCKS, interpolate, sgtMinute, sgtWeekday,
+  CONGESTION_PROFILE, PILLARS, POPULATION, SERVICE_CLOCKS, interpolate, sgtMinute, sgtWeekday,
 } from '../shared/model.js';
 import { haversine, polygonsContain } from './geo.js';
-import { POPULATION } from './static-data.js';
 
 const round = (v, dp = 2) => (v == null || !Number.isFinite(v) ? v ?? null : Math.round(v * 10 ** dp) / 10 ** dp);
 const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);

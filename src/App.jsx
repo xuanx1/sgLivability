@@ -12,12 +12,14 @@ import { Sparkline } from './components/ui.jsx';
 // The chart library is only needed once the record is opened.
 const RecordDialog = lazy(() => import('./components/RecordDialog.jsx'));
 
-// Static mode (GitHub Pages): the scheduled recorder publishes JSON files next to the page.
+// Static mode (GitHub Pages): the city reading is computed in the browser from the live feeds; the
+// scheduled recorder publishes the record, the area map and the fallback reading next to the page.
 const STATIC = import.meta.env.VITE_STATIC === '1';
 const URLS = STATIC
-  ? { live: 'data/live.json', history: 'data/history.json', areas: 'data/areas.json' }
+  ? { live: 'data/live.json', history: 'data/history.json', areas: 'data/areas.json', base: 'data/base.json' }
   : { live: '/api/live', history: '/api/history', areas: '/api/areas' };
 const REFRESH_MS = (STATIC ? 5 : 2) * 60 * 1000;
+const BROWSER_TIMEOUT_MS = 15000;
 
 async function getJSON(url) {
   const res = await fetch(url, STATIC ? { cache: 'no-cache' } : undefined);
@@ -41,9 +43,28 @@ export default function App() {
 
   const loadLive = useCallback(async () => {
     try {
-      const [l, h] = await Promise.all([getJSON(URLS.live), getJSON(URLS.history)]);
-      setLive(l);
-      setHistory(h.snapshots ?? []);
+      if (!STATIC) {
+        const [l, h] = await Promise.all([getJSON(URLS.live), getJSON(URLS.history)]);
+        setLive(l);
+        setHistory(h.snapshots ?? []);
+        setLiveError(null);
+        return;
+      }
+      // Static site: compute the reading now, in the browser. The recorder's last reading
+      // (live.json) is only the fallback, for when the feeds cannot be reached from here.
+      const snapshots = (await getJSON(URLS.history)).snapshots ?? [];
+      let l = null;
+      try {
+        const [{ computeLiveInBrowser }, base] = await Promise.all([import('./lib/browserLive.js'), getJSON(URLS.base)]);
+        l = await Promise.race([
+          computeLiveInBrowser(base, snapshots),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), BROWSER_TIMEOUT_MS)),
+        ]);
+      } catch (err) {
+        console.warn('[live] reading in the browser failed, showing the last recorded reading:', err.message);
+      }
+      setLive(l ?? (await getJSON(URLS.live)));
+      setHistory(snapshots);
       setLiveError(null);
     } catch {
       setLiveError('The live feeds could not be read just now. Trying again shortly.');

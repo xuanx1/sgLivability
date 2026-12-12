@@ -1,10 +1,14 @@
 // Live government feeds (NEA, MSS, LTA via data.gov.sg), normalised into one shape.
 // v2 (api-open.data.gov.sg) is preferred for its fuller station network; v1 is the fallback.
 // Keyless access is rate-limited, so every response is cached in memory.
+// Runs on the server and, on the static site, in the browser (the feeds allow any origin).
 
 const V1 = 'https://api.data.gov.sg/v1';
 const V2 = 'https://api-open.data.gov.sg/v2/real-time/api';
-const UA = { 'User-Agent': 'livability-index/1.0', Accept: 'application/json' };
+// Browsers set their own User-Agent; sending one would only trigger a CORS preflight.
+const UA = typeof window === 'undefined'
+  ? { 'User-Agent': 'livability-index/1.0', Accept: 'application/json' }
+  : { Accept: 'application/json' };
 
 const cache = new Map();
 

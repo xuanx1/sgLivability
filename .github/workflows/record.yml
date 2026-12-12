@@ -1,8 +1,10 @@
 # Keeps the index running without a server or database.
 #
-# Every ~30 minutes GitHub runs this job: it reads the government feeds, records the reading
-# (data/readings/YYYY-MM.jsonl, plus the day's 13:00 snapshot in data/snapshots.json), commits
-# that to the repository, and publishes the site to GitHub Pages.
+# This job reads the government feeds, records the reading (data/readings/YYYY-MM.jsonl, plus the
+# day's 13:00 snapshot in data/snapshots.json), commits that to the repository, and publishes the
+# site to GitHub Pages. It is scheduled every 30 minutes, but GitHub runs schedules on a best-effort
+# basis (in practice a few times a day), so the published page does not depend on it for "now": it
+# computes the live city reading in the visitor's browser and falls back to this job's last reading.
 #
 # No secrets are needed: the feeds are keyless public data, and the only credential is the
 # short-lived GITHUB_TOKEN GitHub creates for each run, limited by `permissions` below.

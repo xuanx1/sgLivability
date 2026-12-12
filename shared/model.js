@@ -3,6 +3,9 @@
 
 export const MODEL_VERSION = '1.3';
 
+// Singapore total mid-year population (SingStat, June 2025), for the per-100k metrics.
+export const POPULATION = 6_110_000;
+
 export const PILLARS = [
   {
     id: 'air',
