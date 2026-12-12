@@ -31,10 +31,14 @@ metric is a raw reading placed on a published piecewise-linear curve. The whole 
 - **People present**: at night and at weekends, the residents; in weekday working hours, the residents
   less those who travel to work plus the residents who work in the area (GHS 2025 tables by area of
   residence and of workplace). Hotel guests are added: every licensed hotel's rooms (Hotels Licensing Board register) times the latest published monthly occupancy rate, one guest per occupied room. So are work-permit holders in dormitories: MOM's list of licensed
-  dormitories (`scripts/dormitories.js`, placed by postcode with OpenStreetMap Nominatim) with the
+  dormitories (`scripts/dormitories.js`: placed by postcode with OpenStreetMap, Nominatim, ArcGIS and
+  Google Maps; construction-site quarters and fish farms, listed by land lot, by the street, junction
+  or place they name) with the
   beds by licence class and occupancy (MOM via Knight Frank, H1 2026: 467,328 beds, 95.8% occupied).
   MOM publishes no beds per dormitory, so they are estimated from the floor area of each dormitory's
-  land parcel (`server/dormitories.js`). Both count in their own area outside working hours and
+  land parcel (`server/dormitories.js`), only where the dormitory is placed at its own address and
+  the parcel is zoned for building; the rest (open space, port, sea, roads; entries placed only to a
+  street or place) take the smallest class's share. Both count in their own area outside working hours and
   island-wide in them. Other non-residents (work-pass holders in private homes, visitors staying with
   friends) are not in any published count by area and are not counted.
 - **Flash floods**: PUB's flood-alert log (`server/flood.js`). A penalty only: while no flood is
@@ -61,6 +65,11 @@ metric is a raw reading placed on a published piecewise-linear curve. The whole 
   the latest figure *published by the day of the reading*, so past days are scored on what was known.
 - **Starter data**: `data/seed` holds a committed copy of every downloaded input, so a reading never
   depends on every source answering at once.
+- **Scraped data is updated, never re-scraped**: what a scraper has gathered is kept (in `data/cache`
+  and the committed seed) and each pipeline run adds only what is new or due. Google Maps opening
+  hours: the 8 most overdue of 12,600 requests a run, each re-made every 90 days, a place dropped only
+  after a full cycle without it. Dormitories: monthly, only new addresses are looked up, and an entry
+  nothing could place is retried every 90 days. Both merge the cache with the seed, freshest first.
 
 ## Layout
 
@@ -76,9 +85,9 @@ server/traffic.js      live traffic from Google Maps' traffic-layer colours
 server/flood.js        PUB flash-flood alerts, active at a moment
 server/walknet.js      OpenStreetMap path network: routed walks and covered metres along them
 server/amenities.js    parks, clinics, groceries and primary schools for the everyday walks
-scripts/gmaps-hours.js Google Maps weekly opening hours, swept over the island (resumable)
+scripts/gmaps-hours.js Google Maps weekly opening hours: a full sweep locally, a few requests per pipeline run
 server/dormitories.js  dormitory beds estimated by land parcel, by planning area
-scripts/dormitories.js MOM dormitory list, geocoded (run monthly by the workflow)
+scripts/dormitories.js MOM dormitory list, placed (refreshed monthly by the workflow, new entries only)
 scripts/calibrate.js   traffic curve from the recorded spread (after a week of readings)
 server/seed.js         starter data: cache first, then the committed seed
 server/compute.js      readings → scores → pillars → index (city and areas)

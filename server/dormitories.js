@@ -7,12 +7,21 @@
 // Plan 2025), the largest take the largest class's places (the 60 largest the Class 4 beds, and so
 // on down), and each class's beds are shared within it by floor area. Dormitories at one parcel
 // share its floor area. Occupied beds are the beds times the published occupancy rate.
+//
+// A parcel stands for a dormitory only when the dormitory was placed at its own address (postcode
+// or house) and the parcel is zoned for something a dormitory can be built on: one placed only to a
+// street, a junction or a place (construction-site quarters, fish farms), or one that falls in open
+// space, a port, the sea, a road or the like (whole coastlines and estates, millions of square
+// metres), gets no floor area and takes the smallest class's share.
 
 import { readCacheOrSeed } from './seed.js';
 import { bboxOf, locate, polygonsContain, toPolygons } from './geo.js';
 
 // Licensed dormitories and beds by class at 30 June 2026 (MOM, as reported by Knight Frank,
 // "Worker Dormitories in Singapore, H1 2026"), largest class first, and the occupancy rate then.
+const PRECISE = new Set(['osm-postcode', 'postcode', 'address', 'osm-address', 'arcgis', 'google-postcode']);
+const NOT_A_DORM_PARCEL = /OPEN SPACE|PORT|AIRPORT|WATERBODY|ROAD|PARK|UTILITY|EDUCATIONAL|SPORTS|CIVIC|HEALTH|WORSHIP|CEMETERY|BEACH|TRANSIT|TRANSPORT|RAIL/;
+
 export const DORM_STOCK = {
   asOf: '2026-06-30',
   source: 'Ministry of Manpower licensed dormitory stock, via Knight Frank Research, Worker Dormitories in Singapore H1 2026',
@@ -64,7 +73,8 @@ export async function placeDormitories(areas, landUseGeo) {
   const list = await readCacheOrSeed('dormitories.json');
   if (!list?.dormitories?.length) return null;
   const placed = list.dormitories.filter((d) => Number.isFinite(d.lon) && Number.isFinite(d.lat));
-  const parcels = parcelsUnder(placed, landUseGeo);
+  const parcels = parcelsUnder(placed, landUseGeo)
+    .map((p, i) => (p && PRECISE.has(placed[i].by) && !NOT_A_DORM_PARCEL.test(p.use || '') ? p : null));
   const share = new Map();
   for (const p of parcels) if (p) share.set(p.key, (share.get(p.key) || 0) + 1);
   const dorms = placed.map((d, i) => ({

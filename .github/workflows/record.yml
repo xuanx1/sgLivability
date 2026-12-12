@@ -62,12 +62,28 @@ jobs:
       - name: Build the static site
         run: npm run build:static
 
-      # MOM's list of migrant-worker dormitories, placed by postcode (OpenStreetMap Nominatim, one
-      # lookup a second). It returns at once unless the copy is a month old, and then looks up only
-      # new addresses. A failure keeps the last copy.
+      # Scraped sources are never re-scraped from scratch: each keeps what it has (in data/cache, and
+      # a committed copy in data/seed) and the pipeline adds only what is new or due.
+      #
+      # MOM's list of migrant-worker dormitories. It returns at once unless the copy is a month old;
+      # then it keeps every entry already placed, looks up only new addresses, and retries an entry
+      # nothing could place only every 90 days. A failure keeps the last copy.
       - name: Refresh the dormitory list
         run: node scripts/dormitories.js
         continue-on-error: true
+        timeout-minutes: 30
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096 # the street index from the OpenStreetMap extract
+
+      # Google Maps opening hours: the 8 most overdue of its 12,600 requests (each re-made every 90
+      # days), about three minutes at its polite pace, merged into what is held. It stops at the first
+      # refusal or CAPTCHA and the next run carries on.
+      - name: Refresh some Google opening hours
+        run: node scripts/gmaps-hours.js --budget 8
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Re-score the record
         if: ${{ inputs.rescore }}

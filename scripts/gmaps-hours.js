@@ -6,14 +6,20 @@
 // captured template is scripts/gmaps-template.txt) on a 600-metre grid over the island, one page of
 // 100 results per point and query, and keeps every food place it sees with its weekly hours.
 //
-//   node scripts/gmaps-hours.js            sweep (resumes where it stopped), then aggregate
+//   node scripts/gmaps-hours.js              sweep: every request never made, then any older than
+//                                            90 days, oldest first; then aggregate
+//   node scripts/gmaps-hours.js --budget 8   the pipeline's share: the 8 most overdue requests only,
+//                                            stopping at the first refusal; then aggregate
 //   node scripts/gmaps-hours.js --aggregate  only rebuild the aggregate from what is held
-//   node scripts/gmaps-hours.js --restart    start a new sweep
 //
-// Writes data/cache/gmaps-places.json (every place, kept out of the repository: it is large) and
-// data/cache/gmaps-hours.json (open counts by quarter hour of the week, city-wide and by planning
-// area; small, and copied into the starter data). A place OpenStreetMap already gives hours for
-// (same name, within 120 metres) is left to OpenStreetMap, so no place is counted twice.
+// Nothing is ever swept twice from scratch. Every place is kept in data/cache/gmaps-places.json with
+// the day it was last seen, and every request (query × grid point) with the day it was last made;
+// the starter data carries a copy (data/seed), so a fresh checkout or a lost cache resumes rather
+// than starts again, and each run merges the cache and the starter copy, freshest first. A place is
+// dropped only once every request has been made again since it was last seen (a full cycle without
+// it: closed or gone). Writes data/cache/gmaps-hours.json too (open counts by quarter hour of the
+// week, city-wide and by planning area). A place OpenStreetMap already gives hours for (same name,
+// within 120 metres) is left to OpenStreetMap, so no place is counted twice.
 //
 // Polite by design: one request every 15-25 seconds; a refused request is retried once after five
 // minutes; after two points refused in a row it rests an hour; it stops at once on any CAPTCHA or
@@ -23,7 +29,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CACHE_DIR, readCacheOrSeed } from '../server/seed.js';
+import { CACHE_DIR, SEED_DIR, readCacheOrSeed } from '../server/seed.js';
 import { locate, polygonsContain } from '../server/geo.js';
 import { osmElements } from '../server/osm.js';
 import { FOOD_QUERY } from '../server/inputs.js';
@@ -35,6 +41,8 @@ const QUERIES = ['restaurants', 'hawker stall', 'cafe', 'coffee shop', 'food cou
 const GRID_M = 600;
 const PAGE = 100;
 const GAP_MS = [15000, 25000];
+const REFRESH_DAYS = 90;
+const today = () => new Date().toISOString().slice(0, 10);
 const SLOTS = 96;
 const SKIP_AREAS = /WATER CATCHMENT|NORTH-EASTERN ISLANDS|WESTERN ISLANDS/;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -156,7 +164,13 @@ async function aggregate(held, areas) {
   const byArea = {};
   let withHours = 0;
   let duplicates = 0;
+  let gone = 0;
+  // The oldest request: once it is newer than a place's last sighting, every request has been made
+  // again without the place turning up.
+  const keys = jobKeys(held);
+  const oldest = keys.every((k) => held.checked[k]) ? keys.reduce((m, k) => (held.checked[k] < m ? held.checked[k] : m), '9999') : null;
   for (const p of Object.values(held.places)) {
+    if (oldest && p.s && p.s < oldest) { gone += 1; continue; }
     if (!p.w) continue;
     withHours += 1;
     if (inOsm(p)) { duplicates += 1; continue; }
@@ -178,75 +192,113 @@ async function aggregate(held, areas) {
   const out = {
     builtAt: now, // the starter-data copier keys on builtAt
     updatedAt: now,
-    sweep: { points: held.points, done: held.done.length, total: held.total, startedAt: held.startedAt },
+    sweep: { points: held.points, done: Object.keys(held.checked).length, total: held.total, startedAt: held.startedAt, oldestRequest: oldest },
     places: Object.keys(held.places).length,
     withHours,
     leftToOsm: duplicates,
+    notSeenInACycle: gone,
     city,
     areas: byArea,
   };
   await writeJSON(HOURS_FILE, out);
-  console.log(`[gmaps] aggregate: ${Object.keys(held.places).length} food places, ${withHours} with weekly hours, ${duplicates} left to OpenStreetMap; sweep ${held.done.length}/${held.total}`);
+  console.log(`[gmaps] aggregate: ${Object.keys(held.places).length} food places, ${withHours} with weekly hours, ${duplicates} left to OpenStreetMap; ${gone} not seen in a full cycle; ${Object.keys(held.checked).length}/${held.total} requests made`);
 }
+
+// ---------- What is held ----------
+// { startedAt, points, total, checked: { 'query|point': day last made }, places: { id: place } },
+// each place with s, the day it was last seen. Older copies kept a list of requests done instead.
+function upgrade(h) {
+  if (!h) return null;
+  const day = (h.startedAt || new Date().toISOString()).slice(0, 10);
+  h.checked ||= {};
+  for (const k of h.done || []) h.checked[k] ||= day;
+  delete h.done;
+  for (const p of Object.values(h.places || {})) p.s ||= day;
+  return h;
+}
+function merge(a, b) {
+  if (!a || !b) return a || b;
+  const out = { ...a, checked: { ...a.checked }, places: { ...a.places } };
+  for (const [k, d] of Object.entries(b.checked)) if (!(out.checked[k] >= d)) out.checked[k] = d;
+  for (const [id, p] of Object.entries(b.places)) {
+    const q = out.places[id];
+    if (!q || p.s > q.s) out.places[id] = { ...p, w: p.w || q?.w || null };
+  }
+  if (b.startedAt < out.startedAt) out.startedAt = b.startedAt;
+  return out;
+}
+const jobKeys = (h) => QUERIES.flatMap((q) => Array.from({ length: h.points }, (_, i) => `${q}|${i}`));
+const save = (h) => writeJSON(PLACES_FILE, { ...h, builtAt: new Date().toISOString() }); // the starter-data copier keys on builtAt
 
 // ---------- Main ----------
 const stat = await readCacheOrSeed('static.json');
 if (!stat?.areas?.length) throw new Error('static.json not available: run the site build first');
 const areas = stat.areas;
-let held = await readJSON(PLACES_FILE);
-if (!held || process.argv.includes('--restart')) {
-  const points = gridOf(areas);
-  held = { startedAt: new Date().toISOString(), points: points.length, total: points.length * QUERIES.length, done: [], places: {} };
+const points = gridOf(areas);
+let held = merge(upgrade(await readJSON(PLACES_FILE)), upgrade(await readJSON(path.join(SEED_DIR, 'gmaps-places.json'))));
+if (!held || held.points !== points.length) {
+  if (held) console.warn(`[gmaps] the grid changed (${held.points} → ${points.length} points): requests start again, places are kept`);
+  held = { startedAt: new Date().toISOString(), points: points.length, total: points.length * QUERIES.length, checked: {}, places: held?.places || {} };
 }
 if (process.argv.includes('--aggregate')) {
   await aggregate(held, areas);
   process.exit(0);
 }
 
-const points = gridOf(areas);
-const done = new Set(held.done);
-const jobs = [];
-for (const q of QUERIES) points.forEach((pt, i) => { if (!done.has(`${q}|${i}`)) jobs.push([q, i, pt]); });
-console.log(`[gmaps] ${points.length} points × ${QUERIES.length} queries; ${jobs.length} requests to go, ${Object.keys(held.places).length} places held`);
+const budgetAt = process.argv.indexOf('--budget');
+const budget = budgetAt > 0 ? Number(process.argv[budgetAt + 1]) || 8 : Infinity;
+const due = new Date(Date.now() - REFRESH_DAYS * 864e5).toISOString().slice(0, 10);
+// Never made first (in the grid's spread order), then the oldest; nothing made in the last 90 days.
+let jobs = [];
+for (const q of QUERIES) points.forEach((pt, i) => { const d = held.checked[`${q}|${i}`]; if (!d || d < due) jobs.push([q, i, pt, d || '']); });
+jobs.sort((a, b) => (a[3] < b[3] ? -1 : a[3] > b[3] ? 1 : 0));
+console.log(`[gmaps] ${points.length} points × ${QUERIES.length} queries; ${jobs.length} requests due, ${Object.keys(held.places).length} places held`);
+jobs = jobs.slice(0, budget);
 
 let failures = 0;
 let since = 0;
 for (const [q, i, [lon, lat]] of jobs) {
   let results = null;
-  for (let attempt = 0; attempt < 2 && !results; attempt += 1) {
+  for (let attempt = 0; attempt < (Number.isFinite(budget) ? 1 : 2) && !results; attempt += 1) {
     try {
       results = await search(lon, lat, q);
     } catch (err) {
       if (err instanceof Blocked) {
-        await writeJSON(PLACES_FILE, held);
+        await save(held);
         console.error(`[gmaps] stopped: Google asked for a CAPTCHA (${err.message}). Held so far is saved.`);
         await aggregate(held, areas);
-        process.exit(2);
+        process.exit(Number.isFinite(budget) ? 0 : 2);
       }
-      console.warn(`[gmaps] ${q} @ ${i}: ${err.message}${attempt ? '' : '; retrying in 5 minutes'}`);
-      if (!attempt) await pause(300000);
+      console.warn(`[gmaps] ${q} @ ${i}: ${err.message}${attempt || Number.isFinite(budget) ? '' : '; retrying in 5 minutes'}`);
+      if (!attempt && !Number.isFinite(budget)) await pause(300000);
     }
   }
   if (results) {
     failures = 0;
+    const day = today();
     for (const raw of results) {
       const p = placeOf(raw);
-      if (p && (!held.places[p.id] || (!held.places[p.id].w && p.w))) held.places[p.id] = p;
+      if (!p) continue;
+      p.s = day;
+      if (!p.w && held.places[p.id]?.w) p.w = held.places[p.id].w; // keep a week Google did not show this time
+      held.places[p.id] = p;
     }
-    held.done.push(`${q}|${i}`);
+    held.checked[`${q}|${i}`] = day;
+  } else if (Number.isFinite(budget)) {
+    break; // the pipeline does not wait: the next run tries again
   } else if ((failures += 1) >= 2) {
-    await writeJSON(PLACES_FILE, held);
+    await save(held);
     console.warn('[gmaps] two points refused in a row; resting an hour');
     await pause(3600000);
     failures = 0;
   }
   if ((since += 1) % 20 === 0) {
-    await writeJSON(PLACES_FILE, held);
-    console.log(`[gmaps] ${held.done.length}/${held.total} done, ${Object.keys(held.places).length} places`);
+    await save(held);
+    console.log(`[gmaps] ${Object.keys(held.checked).length}/${held.total} made, ${Object.keys(held.places).length} places`);
   }
   if (since % 200 === 0) await aggregate(held, areas);
-  await pause(GAP_MS[0] + Math.random() * (GAP_MS[1] - GAP_MS[0]));
+  if (since < jobs.length) await pause(GAP_MS[0] + Math.random() * (GAP_MS[1] - GAP_MS[0]));
 }
-await writeJSON(PLACES_FILE, held);
+await save(held);
 await aggregate(held, areas);
-console.log('[gmaps] sweep complete');
+console.log(Number.isFinite(budget) ? `[gmaps] ${since} requests made` : '[gmaps] sweep complete');
